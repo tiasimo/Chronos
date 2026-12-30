@@ -36,7 +36,7 @@ class _FinancesScreenState extends State<FinancesScreen> {
   // Form Anticipi per Altri (multi-partecipante con divisione equa!)
   bool _showAdvForm = false;
   bool _splitEqual = true;
-  String _advDateIso = ChronosStore.isoOf(DateTime.now());
+  final String _advDateIso = ChronosStore.isoOf(DateTime.now());
   final _advPeopleCtrl = TextEditingController();
   final _advReasonCtrl = TextEditingController();
   final _advAmountCtrl = TextEditingController();
