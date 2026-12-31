@@ -139,10 +139,12 @@ class _ChronosShellState extends State<ChronosShell> {
           SafeArea(
             bottom: false,
             child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (isTablet) _buildTabletRail(navItems),
                 Expanded(
                   child: Stack(
+                    fit: StackFit.expand,
                     children: [
                       Positioned.fill(
                         child: AnimatedSwitcher(
@@ -154,18 +156,18 @@ class _ChronosShellState extends State<ChronosShell> {
                         ),
                       ),
                       // Banner automatico quando esce una nuova versione di Chronos su GitHub
-                      AnimatedBuilder(
-                        animation: store.updater,
-                        builder: (context, _) {
-                          final upd = store.updater.availableUpdate;
-                          if (upd == null || store.updater.bannerDismissed) {
-                            return const SizedBox.shrink();
-                          }
-                          return Positioned(
-                            left: 14,
-                            right: 66,
-                            top: 10,
-                            child: ChronosGlass(
+                      Positioned(
+                        left: 14,
+                        right: 66,
+                        top: 10,
+                        child: AnimatedBuilder(
+                          animation: store.updater,
+                          builder: (context, _) {
+                            final upd = store.updater.availableUpdate;
+                            if (upd == null || store.updater.bannerDismissed) {
+                              return const SizedBox.shrink();
+                            }
+                            return ChronosGlass(
                               radius: 16,
                               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                               borderColor: ChronosColors.emerald.withValues(alpha: 0.65),
@@ -192,9 +194,9 @@ class _ChronosShellState extends State<ChronosShell> {
                                   ),
                                 ],
                               ),
-                            ),
-                          );
-                        },
+                            );
+                          },
+                        ),
                       ),
                       Positioned(
                         top: 10,

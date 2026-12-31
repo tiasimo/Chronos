@@ -59,6 +59,9 @@ jobs:
       - name: Analyze Dart code
         run: flutter analyze --no-fatal-infos
 
+      - name: Run Flutter widget & layout tests
+        run: flutter test
+
       - name: Build release APKs (split-per-abi)
         run: |
           flutter build apk --release --split-per-abi \
