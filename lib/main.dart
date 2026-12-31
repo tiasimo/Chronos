@@ -16,7 +16,9 @@ import 'screens/profile_screen.dart';
 import 'screens/study_screen.dart';
 import 'screens/work_screen.dart';
 import 'services/chronos_store.dart';
+import 'widgets/glass_card.dart';
 import 'widgets/living_backdrop.dart';
+import 'widgets/update_dialog.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -150,6 +152,49 @@ class _ChronosShellState extends State<ChronosShell> {
                             child: _buildScreen(store),
                           ),
                         ),
+                      ),
+                      // Banner automatico quando esce una nuova versione di Chronos su GitHub
+                      AnimatedBuilder(
+                        animation: store.updater,
+                        builder: (context, _) {
+                          final upd = store.updater.availableUpdate;
+                          if (upd == null || store.updater.bannerDismissed) {
+                            return const SizedBox.shrink();
+                          }
+                          return Positioned(
+                            left: 14,
+                            right: 66,
+                            top: 10,
+                            child: ChronosGlass(
+                              radius: 16,
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                              borderColor: ChronosColors.emerald.withValues(alpha: 0.65),
+                              tintColor: const Color(0xFF0A1D22),
+                              onTap: () => showUpdateDialog(context, store.updater, upd),
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.system_update_rounded, color: ChronosColors.emerald, size: 19),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      'Chronos v${upd.version} disponibile · Tocca per aggiornare',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                                    ),
+                                  ),
+                                  GestureDetector(
+                                    onTap: store.updater.dismissBanner,
+                                    child: const Padding(
+                                      padding: EdgeInsets.only(left: 6),
+                                      child: Icon(Icons.close_rounded, size: 16, color: ChronosColors.textDim),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
                       ),
                       Positioned(
                         top: 10,

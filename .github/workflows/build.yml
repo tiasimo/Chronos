@@ -33,7 +33,21 @@ jobs:
             flutter create --platforms=android --org com.tiasimo --project-name chronos .
           fi
 
-      - name: Patch Android for Health Connect, Watch Ultra & Chronos Icon
+      - name: Decode stable Android signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.CHRONOS_KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.CHRONOS_KEYSTORE_PASS }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/chronos-release.p12"
+            echo "CHRONOS_KEYSTORE_FILE=$RUNNER_TEMP/chronos-release.p12" >> "$GITHUB_ENV"
+            echo "CHRONOS_KEYSTORE_PASS=$KEYSTORE_PASS" >> "$GITHUB_ENV"
+            echo "Release signing keystore configured."
+          else
+            echo "WARNING: Signing secrets missing, falling back to debug key."
+          fi
+
+      - name: Patch Android for Health Connect, Updater & Chronos Icon
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq python3-pil
@@ -46,30 +60,69 @@ jobs:
         run: flutter analyze --no-fatal-infos
 
       - name: Build release APKs (split-per-abi)
-        run: flutter build apk --release --split-per-abi
+        run: |
+          flutter build apk --release --split-per-abi \
+            --build-name=1.0.${{ github.run_number }} \
+            --build-number=${{ github.run_number }} \
+            --dart-define=CHRONOS_VERSION=1.0.${{ github.run_number }} \
+            --dart-define=CHRONOS_BUILD=${{ github.run_number }}
 
-      - name: Prepare APK names
+      - name: Prepare APK names & latest.json update manifest
+        env:
+          RUN_NUM: ${{ github.run_number }}
+          REPO: ${{ github.repository }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
         run: |
           mkdir -p dist
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk dist/Chronos-arm64-v8a.apk
           cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk dist/Chronos-armeabi-v7a.apk
+          python3 - <<'PY'
+          import datetime, hashlib, json, os
+          run = int(os.environ["RUN_NUM"])
+          repo = os.environ["REPO"]
+          tag = f"v1.0.{run}"
+          base = f"https://github.com/{repo}/releases/download/{tag}"
+          files = {}
+          for abi in ("arm64-v8a", "armeabi-v7a"):
+              name = f"Chronos-{abi}.apk"
+              data = open(f"dist/{name}", "rb").read()
+              files[f"android-{abi}"] = {
+                  "name": name,
+                  "url": f"{base}/{name}",
+                  "size": len(data),
+                  "sha256": hashlib.sha256(data).hexdigest(),
+              }
+          notes = (os.environ.get("COMMIT_MSG") or "Aggiornamento Chronos").strip()
+          manifest = {
+              "version": f"1.0.{run}",
+              "build": run,
+              "date": datetime.date.today().isoformat(),
+              "notes": notes,
+              "page": f"https://github.com/{repo}/releases/tag/{tag}",
+              "files": files,
+          }
+          with open("dist/latest.json", "w", encoding="utf-8") as f:
+              json.dump(manifest, f, indent=2, ensure_ascii=False)
+          print("Generated dist/latest.json")
+          PY
 
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
           name: Chronos-Android-APKs
-          path: dist/*.apk
+          path: dist/*
 
       - name: Publish latest GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0-b${{ github.run_number }}
-          name: Chronos v1.0.0 (Build ${{ github.run_number }})
+          tag_name: v1.0.${{ github.run_number }}
+          name: Chronos v1.0.${{ github.run_number }}
+          make_latest: true
           body: |
-            Build Android automatica di **Chronos** per **Galaxy S26 Ultra** e **Galaxy Tab S10 Ultra**.
-            - Scarica **`Chronos-arm64-v8a.apk`** (consigliato per S26 Ultra e Tab S10 Ultra).
-            - Collegamento automatico a `tiasimo/Atlas` (`lorewatch-sync.json`) e sincronizzazione multi-dispositivo via GitHub Gist (`chronos-sync.json`).
-            - Supporto **Samsung Galaxy Watch Ultra** via Android Health Connect.
+            Build Android automatica di **Chronos v1.0.${{ github.run_number }}** per **Galaxy S26 Ultra** e **Galaxy Tab S10 Ultra**.
+            - Aggiornamento automatico in-app attivo (firma stabile + verifica SHA-256 + installer Android integrato).
+            - Scarica **`Chronos-arm64-v8a.apk`** (o aggiorna direttamente dall'app in **Profilo → Aggiornamenti Chronos**).
           files: |
             dist/Chronos-arm64-v8a.apk
             dist/Chronos-armeabi-v7a.apk
+            dist/latest.json

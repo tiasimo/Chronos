@@ -4,6 +4,7 @@ import '../core/theme.dart';
 import '../models/chronos_models.dart';
 import '../services/chronos_store.dart';
 import '../widgets/glass_card.dart';
+import '../widgets/update_dialog.dart';
 
 const _calColors = <int>[
   0xFF8C7CFF,
@@ -288,6 +289,98 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ),
               ],
             ),
+          ),
+          const SizedBox(height: 14),
+
+          // 2.5 Aggiornamenti Automatici App (GitHub Releases)
+          AnimatedBuilder(
+            animation: store.updater,
+            builder: (context, _) {
+              final u = store.updater;
+              final upd = u.availableUpdate;
+              return ChronosGlass(
+                borderColor: (upd != null ? ChronosColors.emerald : ChronosColors.sky)
+                    .withValues(alpha: 0.42),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.system_update_rounded,
+                          color: upd != null ? ChronosColors.emerald : ChronosColors.sky,
+                          size: 24,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('Aggiornamenti Chronos', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800)),
+                              Text(
+                                'Versione installata: ${u.currentLabel}',
+                                style: const TextStyle(fontSize: 12, color: ChronosColors.textDim),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (upd != null)
+                          FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: ChronosColors.emerald,
+                              foregroundColor: Colors.black,
+                            ),
+                            onPressed: () => showUpdateDialog(context, u, upd),
+                            icon: const Icon(Icons.download_rounded, size: 17),
+                            label: Text('v${upd.version}'),
+                          )
+                        else
+                          OutlinedButton.icon(
+                            onPressed: u.checking
+                                ? null
+                                : () async {
+                                    final found = await u.checkForUpdates();
+                                    if (!context.mounted) return;
+                                    if (found != null) {
+                                      showUpdateDialog(context, u, found);
+                                    }
+                                  },
+                            icon: u.checking
+                                ? const SizedBox(
+                                    width: 14,
+                                    height: 14,
+                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                  )
+                                : const Icon(Icons.refresh_rounded, size: 17),
+                            label: const Text('Controlla'),
+                          ),
+                      ],
+                    ),
+                    if (u.statusMessage.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        u.statusMessage,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: upd != null ? ChronosColors.emerald : ChronosColors.textDim,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 4),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      title: const Text('Controlla automaticamente all’avvio', style: TextStyle(fontSize: 13)),
+                      value: store.autoCheckUpdates,
+                      onChanged: (v) {
+                        store.autoCheckUpdates = v;
+                        store.persist();
+                      },
+                    ),
+                  ],
+                ),
+              );
+            },
           ),
           const SizedBox(height: 14),
 

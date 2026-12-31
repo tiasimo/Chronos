@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/chronos_models.dart';
+import 'app_updater.dart';
 import 'gist_atlas_sync.dart';
 import 'health_connect_service.dart';
 
@@ -17,6 +18,9 @@ class ChronosStore extends ChangeNotifier {
 
   final GistAtlasSyncService gistSync = GistAtlasSyncService();
   final HealthConnectService healthService = HealthConnectService();
+  final AppUpdaterService updater = AppUpdaterService();
+
+  bool autoCheckUpdates = true;
 
   bool loaded = false;
   bool onboardingCompleted = false;
@@ -159,6 +163,9 @@ class ChronosStore extends ChangeNotifier {
     notifyListeners();
     if (onboardingCompleted && gistSync.isConnected) {
       syncAll();
+    }
+    if (autoCheckUpdates) {
+      updater.checkForUpdates(silent: true);
     }
   }
 
@@ -397,6 +404,7 @@ class ChronosStore extends ChangeNotifier {
         'streakDays': streakDays,
         'stats': stats,
         'unifiedTheme': unifiedTheme,
+        'autoCheckUpdates': autoCheckUpdates,
         'currentSeason': currentSeason,
         'modules': modules,
         'subWidgets': subWidgets,
@@ -452,6 +460,7 @@ class ChronosStore extends ChangeNotifier {
     playerXp = (j['playerXp'] as num?)?.toInt() ?? playerXp;
     streakDays = (j['streakDays'] as num?)?.toInt() ?? streakDays;
     unifiedTheme = j['unifiedTheme'] == true;
+    autoCheckUpdates = j['autoCheckUpdates'] != false;
     currentSeason = (j['currentSeason'] ?? currentSeason) as String;
     lastWorkoutWeekKey = (j['lastWorkoutWeekKey'] ?? lastWorkoutWeekKey) as String;
     if (j['stats'] is Map) stats = {for (final e in (j['stats'] as Map).entries) '${e.key}': (e.value as num).toInt()};
