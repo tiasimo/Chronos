@@ -103,7 +103,9 @@ class _HealthScreenState extends State<HealthScreen> {
                         children: [
                           const Text('Battito Cardiaco', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
                           Text(
-                            'Attuale ${store.heartRateNow} bpm · Riposo ${store.restingHr} bpm · HRV ${store.hrvMs} ms',
+                            store.heartRateNow > 0
+                                ? 'Attuale ${store.heartRateNow} bpm · Riposo ${store.restingHr} bpm · HRV ${store.hrvMs} ms'
+                                : 'Sincronizza il Galaxy Watch Ultra per leggere i battiti',
                             style: const TextStyle(fontSize: 11.5, color: ChronosColors.textDim),
                           ),
                         ],
@@ -122,7 +124,22 @@ class _HealthScreenState extends State<HealthScreen> {
                   onSelectionChanged: (s) => setState(() => _hrPeriod = s.first),
                 ),
                 const SizedBox(height: 14),
-                HeartRateAreaChart(values: hrValues, labels: hrLabels),
+                if (hrValues.length >= 2)
+                  HeartRateAreaChart(values: hrValues, labels: hrLabels)
+                else
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 14),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.25),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: const Text(
+                      'Nessun dato battito ancora sincronizzato. Premi "Sync Watch" in alto dopo aver collegato Health Connect.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: ChronosColors.textDim, fontSize: 12.5),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -149,14 +166,14 @@ class _HealthScreenState extends State<HealthScreen> {
                   crossAxisSpacing: 8,
                   childAspectRatio: 2.05,
                   children: [
-                    _metricTile('Energy Score', '${store.readiness}/100', ChronosColors.emerald),
-                    _metricTile('SpO2 Ossigeno', '${store.spo2Pct}%', ChronosColors.sky),
-                    _metricTile('HRV Recupero', '${store.hrvMs} ms', ChronosColors.accent),
-                    _metricTile('Stress', '${store.stressLevel} Basso', ChronosColors.cyan),
-                    _metricTile('Massa Muscolare', '${store.musclePct}%', ChronosColors.emerald),
-                    _metricTile('Massa Grassa BIA', '${store.bodyFatPct}%', ChronosColors.star),
-                    _metricTile('VO2 Max', '${store.vo2Max}', ChronosColors.accentHot),
-                    _metricTile('Kcal Attive', '${store.activeKcal} kcal', ChronosColors.rose),
+                    _metricTile('Energy Score', store.readiness > 0 ? '${store.readiness}/100' : '--', ChronosColors.emerald),
+                    _metricTile('SpO2 Ossigeno', store.spo2Pct > 0 ? '${store.spo2Pct}%' : '--', ChronosColors.sky),
+                    _metricTile('HRV Recupero', store.hrvMs > 0 ? '${store.hrvMs} ms' : '--', ChronosColors.accent),
+                    _metricTile('Stress', store.stressLevel > 0 ? '${store.stressLevel}' : '--', ChronosColors.cyan),
+                    _metricTile('Massa Muscolare', store.musclePct > 0 ? '${store.musclePct}%' : '--', ChronosColors.emerald),
+                    _metricTile('Massa Grassa BIA', store.bodyFatPct > 0 ? '${store.bodyFatPct}%' : '--', ChronosColors.star),
+                    _metricTile('VO2 Max', store.vo2Max > 0 ? '${store.vo2Max}' : '--', ChronosColors.accentHot),
+                    _metricTile('Kcal Attive', store.activeKcal > 0 ? '${store.activeKcal} kcal' : '--', ChronosColors.rose),
                   ],
                 ),
               ],

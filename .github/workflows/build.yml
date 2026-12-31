@@ -33,8 +33,11 @@ jobs:
             flutter create --platforms=android --org com.tiasimo --project-name chronos .
           fi
 
-      - name: Patch Android for Health Connect & Watch Ultra
-        run: python3 scripts/configure_android.py
+      - name: Patch Android for Health Connect, Watch Ultra & Chronos Icon
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-pil
+          python3 scripts/configure_android.py
 
       - name: Install dependencies
         run: flutter pub get

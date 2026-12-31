@@ -339,7 +339,18 @@ class _StudyScreenState extends State<StudyScreen> {
           style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: ChronosColors.star, letterSpacing: 1.2),
         ),
         const SizedBox(height: 10),
-        ...store.studyExams.map((ex) {
+        if (store.studyExams.isEmpty)
+          const Padding(
+            padding: EdgeInsets.only(bottom: 12),
+            child: ArcaneCard(
+              child: Text(
+                'Nessun esame inserito. Premi "+ Aggiungi Esame" qui sopra per impostare data, CFU e sincronizzarlo in Agenda.',
+                style: TextStyle(color: ChronosColors.textDim, fontSize: 12.5),
+              ),
+            ),
+          )
+        else
+          ...store.studyExams.map((ex) {
           final target = DateTime.tryParse(ex.dateIso) ?? DateTime.now();
           final daysLeft = target.difference(DateTime.now()).inDays;
           return Padding(

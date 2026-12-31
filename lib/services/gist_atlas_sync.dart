@@ -11,7 +11,8 @@ import '../models/chronos_models.dart';
 /// 1) Il sync cloud multi-dispositivo di Chronos (`chronos-sync.json` su GitHub Gist privato)
 ///    tra Galaxy S26 Ultra e Galaxy Tab S10 Ultra.
 /// 2) La lettura automatica del Gist privato di `tiasimo/Atlas` (`lorewatch-sync.json`)
-///    per importare film, serie, anime e manga con timestamp esatto in Agenda e Oggi.
+///    nel formato esatto di Atlas (`{"format":"lorewatch-sync","v":1,"gz":"..."}`),
+///    importando `progress` (film, serie, anime) e `manga_read` (manga/fumetti) con timestamp esatto.
 class GistAtlasSyncService {
   static const _api = 'https://api.github.com';
   static const _chronosFile = 'chronos-sync.json';
@@ -24,6 +25,7 @@ class GistAtlasSyncService {
   String? _atlasGistId;
 
   bool get isConnected => _token != null && _token!.isNotEmpty;
+  bool get hasAtlasGist => _atlasGistId != null;
 
   Future<void> init() async {
     try {
@@ -34,16 +36,25 @@ class GistAtlasSyncService {
   Map<String, String> _headers(String token) => {
         'Authorization': 'Bearer $token',
         'Accept': 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
         'User-Agent': 'Chronos-Flutter/1.0',
       };
 
   Future<String?> connectToken(String token) async {
     final clean = token.trim();
-    if (clean.isEmpty) return 'Inserisci un Personal Access Token GitHub (scope: gist).';
+    if (clean.isEmpty) {
+      return 'Inserisci il tuo GitHub Personal Access Token (inizia con ghp_..., permesso: gist).';
+    }
     try {
       final res = await http.get(Uri.parse('$_api/user'), headers: _headers(clean));
       if (res.statusCode == 401) return 'Token non valido o scaduto.';
       if (res.statusCode != 200) return 'GitHub ha risposto ${res.statusCode}.';
+      final scopes = res.headers['x-oauth-scopes'];
+      if (scopes != null &&
+          scopes.isNotEmpty &&
+          !scopes.split(',').map((s) => s.trim()).contains('gist')) {
+        return 'Al token manca il permesso "gist". Rigeneralo con la spunta "gist".';
+      }
       _token = clean;
       await _storage.write(key: _tokenKey, value: clean);
       await _discoverGists(clean);
@@ -63,7 +74,7 @@ class GistAtlasSyncService {
   }
 
   Future<void> _discoverGists(String token) async {
-    for (var page = 1; page <= 5; page++) {
+    for (var page = 1; page <= 10; page++) {
       final res = await http.get(
         Uri.parse('$_api/gists?per_page=100&page=$page'),
         headers: _headers(token),
@@ -79,20 +90,34 @@ class GistAtlasSyncService {
     }
   }
 
+  Future<String?> _readGistFileContent(String gistId, String fileName) async {
+    if (!isConnected) return null;
+    final res = await http.get(
+      Uri.parse('$_api/gists/$gistId'),
+      headers: _headers(_token!),
+    );
+    if (res.statusCode != 200) return null;
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    final file = (body['files'] as Map?)?[fileName] as Map?;
+    if (file == null) return null;
+    if (file['truncated'] == true && file['raw_url'] is String) {
+      final rawRes = await http.get(
+        Uri.parse(file['raw_url'] as String),
+        headers: {'Authorization': 'Bearer ${_token!}'},
+      );
+      if (rawRes.statusCode != 200) return null;
+      return utf8.decode(rawRes.bodyBytes);
+    }
+    return file['content'] as String?;
+  }
+
   Future<Map<String, dynamic>?> pullChronosState() async {
     if (!isConnected) return null;
     try {
       if (_chronosGistId == null) await _discoverGists(_token!);
       if (_chronosGistId == null) return null;
-      final res = await http.get(
-        Uri.parse('$_api/gists/$_chronosGistId'),
-        headers: _headers(_token!),
-      );
-      if (res.statusCode != 200) return null;
-      final body = jsonDecode(res.body) as Map<String, dynamic>;
-      final file = (body['files'] as Map?)?[_chronosFile] as Map?;
-      final content = file?['content'] as String?;
-      if (content == null || content.isEmpty) return null;
+      final content = await _readGistFileContent(_chronosGistId!, _chronosFile);
+      if (content == null || content.trim().isEmpty) return null;
       return Map<String, dynamic>.from(jsonDecode(content) as Map);
     } catch (e) {
       debugPrint('Chronos pull error: $e');
@@ -140,44 +165,60 @@ class GistAtlasSyncService {
     }
   }
 
-  /// Legge `lorewatch-sync.json` dal Gist privato di `tiasimo/Atlas` e converte
-  /// `WatchEntry` (film, serie, anime) e `MangaHistory` (manga) in `AtlasMediaLog`.
+  /// Legge `lorewatch-sync.json` dal Gist privato di `tiasimo/Atlas`.
+  /// Formato ufficiale di Atlas:
+  /// `{"format": "lorewatch-sync", "v": 1, "gz": "<base64(gzip(json))>"}`
+  /// dove l'interno è `Map<kind, Map<key, [timestampMs, dataMapOrNull]>>`.
   Future<List<AtlasMediaLog>> fetchAtlasLogs() async {
     if (!isConnected) return const [];
     try {
       if (_atlasGistId == null) await _discoverGists(_token!);
       if (_atlasGistId == null) return const [];
-      final res = await http.get(
-        Uri.parse('$_api/gists/$_atlasGistId'),
-        headers: _headers(_token!),
-      );
-      if (res.statusCode != 200) return const [];
-      final body = jsonDecode(res.body) as Map<String, dynamic>;
-      final file = (body['files'] as Map?)?[_atlasFile] as Map?;
-      var content = file?['content'] as String?;
-      if (content == null || content.isEmpty) return const [];
+      final content = await _readGistFileContent(_atlasGistId!, _atlasFile);
+      if (content == null || content.trim().isEmpty) return const [];
 
-      // Atlas può comprimere il JSON in gzip+base64 o salvarlo in chiaro
       Map<String, dynamic> decoded;
-      try {
-        decoded = Map<String, dynamic>.from(jsonDecode(content) as Map);
-      } catch (_) {
-        final bytes = gzip.decode(base64Decode(content.trim()));
-        decoded = Map<String, dynamic>.from(jsonDecode(utf8.decode(bytes)) as Map);
+      final outer = jsonDecode(content);
+      if (outer is Map && outer['gz'] is String) {
+        final rawBytes = gzip.decode(base64Decode(outer['gz'] as String));
+        decoded = Map<String, dynamic>.from(jsonDecode(utf8.decode(rawBytes)) as Map);
+      } else if (outer is Map) {
+        decoded = Map<String, dynamic>.from(outer);
+      } else {
+        return const [];
       }
 
+      final kinds = (decoded['kinds'] is Map)
+          ? Map<String, dynamic>.from(decoded['kinds'] as Map)
+          : decoded;
       final out = <AtlasMediaLog>[];
-      final kinds = (decoded['kinds'] as Map?) ?? decoded;
 
-      // 1. Video (Film, Serie TV, Anime) da WatchProgress
-      final progress = kinds['progress'] as Map?;
-      if (progress != null) {
+      // Estrae (timestampMs, dataMap) sia dal formato Atlas [time, data] sia {t, d}
+      (int, Map<String, dynamic>)? unpackRow(dynamic row) {
+        if (row is List && row.length >= 2 && row[1] is Map) {
+          final ts = (row[0] as num?)?.toInt() ?? DateTime.now().millisecondsSinceEpoch;
+          return (ts, Map<String, dynamic>.from(row[1] as Map));
+        }
+        if (row is Map) {
+          final ts = (row['t'] as num?)?.toInt() ?? DateTime.now().millisecondsSinceEpoch;
+          final data = row['d'] is Map
+              ? Map<String, dynamic>.from(row['d'] as Map)
+              : Map<String, dynamic>.from(row);
+          return (ts, data);
+        }
+        return null;
+      }
+
+      // 1. Film, Serie TV, Anime (`progress`)
+      final progress = kinds['progress'];
+      if (progress is Map) {
         for (final entry in progress.entries) {
-          final row = entry.value;
-          if (row is! Map) continue;
-          final data = (row['d'] is Map ? row['d'] : row) as Map;
+          final unpacked = unpackRow(entry.value);
+          if (unpacked == null) continue;
+          final (rowTs, data) = unpacked;
           final media = data['media'] as Map?;
           if (media == null) continue;
+
           final title = (media['title'] ?? 'Titolo Atlas').toString();
           final isTv = media['tv'] == true;
           final isAnime = media['anime'] == true;
@@ -185,9 +226,7 @@ class GistAtlasSyncService {
           final e = data['e'] as num?;
           final epName = data['n'] as String?;
           final durMs = (data['d'] as num?)?.toInt() ?? 1440000;
-          final updMs = (data['u'] as num?)?.toInt() ??
-              (row['t'] as num?)?.toInt() ??
-              DateTime.now().millisecondsSinceEpoch;
+          final updMs = (data['u'] as num?)?.toInt() ?? rowTs;
 
           final type = isAnime ? 'Anime' : (isTv ? 'Serie' : 'Film');
           final sub = isTv && s != null && e != null
@@ -207,20 +246,20 @@ class GistAtlasSyncService {
         }
       }
 
-      // 2. Manga / Fumetti da MangaHistory
-      final mangaHist = (kinds['manga.history'] ?? kinds['manga_history']) as Map?;
-      if (mangaHist != null) {
+      // 2. Manga / Fumetti (`manga_read` in Atlas, fallback `manga.history`)
+      final mangaHist = kinds['manga_read'] ?? kinds['manga.history'] ?? kinds['manga_history'];
+      if (mangaHist is Map) {
         for (final entry in mangaHist.entries) {
-          final row = entry.value;
-          if (row is! Map) continue;
-          final data = (row['d'] is Map ? row['d'] : row) as Map;
+          final unpacked = unpackRow(entry.value);
+          if (unpacked == null) continue;
+          final (rowTs, data) = unpacked;
           final manga = data['manga'] as Map?;
-          final title = (manga?['title'] ?? manga?['name'] ?? 'Manga Atlas').toString();
-          final ch = (data['chapterName'] ?? 'Capitolo letto').toString();
-          final page = (data['pageIndex'] as num?)?.toInt() ?? 18;
-          final ts = (data['t'] as num?)?.toInt() ??
-              (row['t'] as num?)?.toInt() ??
-              DateTime.now().millisecondsSinceEpoch;
+          final title = (manga?['title'] ?? manga?['name'] ?? data['title'] ?? 'Manga Atlas').toString();
+          final ch = (data['chapterName'] ?? data['chapter'] ?? 'Capitolo letto').toString();
+          final page = (data['pageIndex'] as num?)?.toInt() ??
+              (data['page'] as num?)?.toInt() ??
+              18;
+          final ts = (data['t'] as num?)?.toInt() ?? rowTs;
 
           out.add(AtlasMediaLog(
             id: 'atlas_m_${entry.key}_$ts',

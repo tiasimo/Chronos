@@ -166,7 +166,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          store.playerTitle,
+                          store.playerTitle.isNotEmpty ? store.playerTitle : 'Giocatore Chronos',
                           style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
                         ),
                         Text(
@@ -343,7 +343,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       color: ChronosColors.sky,
                     ),
                     ChronosPill(
-                      label: '${store.heartRateNow} bpm',
+                      label: store.heartRateNow > 0 ? '${store.heartRateNow} bpm' : '-- bpm',
                       icon: Icons.favorite_rounded,
                       color: ChronosColors.rose,
                     ),

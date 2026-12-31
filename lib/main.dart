@@ -11,6 +11,7 @@ import 'screens/finances_screen.dart';
 import 'screens/gym_screen.dart';
 import 'screens/health_screen.dart';
 import 'screens/home_screen.dart';
+import 'screens/onboarding_screen.dart';
 import 'screens/profile_screen.dart';
 import 'screens/study_screen.dart';
 import 'screens/work_screen.dart';
@@ -36,7 +37,12 @@ class ChronosApp extends StatelessWidget {
       title: 'Chronos',
       debugShowCheckedModeBanner: false,
       theme: buildChronosTheme(),
-      home: ChronosShell(store: store),
+      home: AnimatedBuilder(
+        animation: store,
+        builder: (_, __) => store.onboardingCompleted
+            ? ChronosShell(store: store)
+            : OnboardingScreen(store: store),
+      ),
     );
   }
 }
@@ -107,134 +113,122 @@ class _ChronosShellState extends State<ChronosShell> {
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: widget.store,
-      builder: (context, _) {
-        final store = widget.store;
-        final isTablet = MediaQuery.sizeOf(context).width >= 840;
-        final navItems = _allNavItems
-            .where((item) => item.id == 'home' || store.modules[item.id] != false)
-            .toList();
+    final store = widget.store;
+    final isTablet = MediaQuery.sizeOf(context).width >= 840;
+    final navItems = _allNavItems
+        .where((item) => item.id == 'home' || store.modules[item.id] != false)
+        .toList();
 
-        if (_activeSection != 'profile' &&
-            !navItems.any((i) => i.id == _activeSection)) {
-          _activeSection = 'home';
-        }
+    if (_activeSection != 'profile' &&
+        !navItems.any((i) => i.id == _activeSection)) {
+      _activeSection = 'home';
+    }
 
-        final initials = store.userName.isNotEmpty
-            ? store.userName.trim()[0].toUpperCase()
-            : 'M';
+    final initials = store.userName.trim().isNotEmpty
+        ? store.userName.trim()[0].toUpperCase()
+        : 'C';
 
-        return Scaffold(
-          body: Stack(
-            children: [
-              // Sfondo vivo del mondo corrente
-              Positioned.fill(
-                child: LivingBackdrop(section: _activeSection, store: store),
-              ),
-
-              // Layout principale adattivo (Tab S10 Ultra rail sinistra vs S26 Ultra dock basso)
-              SafeArea(
-                bottom: false,
-                child: Row(
-                  children: [
-                    if (isTablet) _buildTabletRail(navItems),
-                    Expanded(
-                      child: Stack(
-                        children: [
-                          Positioned.fill(
-                            child: AnimatedSwitcher(
-                              duration: const Duration(milliseconds: 280),
-                              child: KeyedSubtree(
-                                key: ValueKey(_activeSection),
-                                child: _buildScreen(store),
-                              ),
-                            ),
-                          ),
-
-                          // Icona Profilo circolare in alto a destra
-                          Positioned(
-                            top: 10,
-                            right: 14,
-                            child: GestureDetector(
-                              onTap: () => _navigate(
-                                _activeSection == 'profile'
-                                    ? _lastNonProfileSection
-                                    : 'profile',
-                              ),
-                              child: Container(
-                                width: 42,
-                                height: 42,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  gradient: LinearGradient(
-                                    colors: _activeSection == 'profile'
-                                        ? [ChronosColors.champagne, const Color(0xFFB58A4A)]
-                                        : [ChronosColors.surfaceHi, ChronosColors.surface],
-                                  ),
-                                  border: Border.all(
-                                    color: ChronosColors.champagne.withValues(alpha: 0.72),
-                                    width: 1.6,
-                                  ),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: Colors.black.withValues(alpha: 0.45),
-                                      blurRadius: 12,
-                                    ),
-                                  ],
-                                ),
-                                child: Stack(
-                                  alignment: Alignment.center,
-                                  children: [
-                                    Text(
-                                      initials,
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.w900,
-                                        fontSize: 16,
-                                        color: _activeSection == 'profile'
-                                            ? Colors.black
-                                            : ChronosColors.champagne,
-                                      ),
-                                    ),
-                                    Positioned(
-                                      right: 2,
-                                      bottom: 2,
-                                      child: Container(
-                                        width: 9,
-                                        height: 9,
-                                        decoration: BoxDecoration(
-                                          shape: BoxShape.circle,
-                                          color: store.gistSync.isConnected
-                                              ? ChronosColors.emerald
-                                              : ChronosColors.star,
-                                          border: Border.all(color: ChronosColors.bg, width: 1.5),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-              // Dock basso fluttuante per Smartphone (Galaxy S26 Ultra)
-              if (!isTablet)
-                Positioned(
-                  left: 12,
-                  right: 12,
-                  bottom: MediaQuery.paddingOf(context).bottom + 10,
-                  child: _buildPhoneDock(navItems),
-                ),
-            ],
+    return Scaffold(
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: LivingBackdrop(section: _activeSection, store: store),
           ),
-        );
-      },
+          SafeArea(
+            bottom: false,
+            child: Row(
+              children: [
+                if (isTablet) _buildTabletRail(navItems),
+                Expanded(
+                  child: Stack(
+                    children: [
+                      Positioned.fill(
+                        child: AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 280),
+                          child: KeyedSubtree(
+                            key: ValueKey(_activeSection),
+                            child: _buildScreen(store),
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        top: 10,
+                        right: 14,
+                        child: GestureDetector(
+                          onTap: () => _navigate(
+                            _activeSection == 'profile'
+                                ? _lastNonProfileSection
+                                : 'profile',
+                          ),
+                          child: Container(
+                            width: 42,
+                            height: 42,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              gradient: LinearGradient(
+                                colors: _activeSection == 'profile'
+                                    ? [ChronosColors.champagne, const Color(0xFFB58A4A)]
+                                    : [ChronosColors.surfaceHi, ChronosColors.surface],
+                              ),
+                              border: Border.all(
+                                color: ChronosColors.champagne.withValues(alpha: 0.72),
+                                width: 1.6,
+                              ),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.45),
+                                  blurRadius: 12,
+                                ),
+                              ],
+                            ),
+                            child: Stack(
+                              alignment: Alignment.center,
+                              children: [
+                                Text(
+                                  initials,
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w900,
+                                    fontSize: 16,
+                                    color: _activeSection == 'profile'
+                                        ? Colors.black
+                                        : ChronosColors.champagne,
+                                  ),
+                                ),
+                                Positioned(
+                                  right: 2,
+                                  bottom: 2,
+                                  child: Container(
+                                    width: 9,
+                                    height: 9,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: store.gistSync.isConnected
+                                          ? ChronosColors.emerald
+                                          : ChronosColors.star,
+                                      border: Border.all(color: ChronosColors.bg, width: 1.5),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (!isTablet)
+            Positioned(
+              left: 12,
+              right: 12,
+              bottom: MediaQuery.paddingOf(context).bottom + 10,
+              child: _buildPhoneDock(navItems),
+            ),
+        ],
+      ),
     );
   }
 

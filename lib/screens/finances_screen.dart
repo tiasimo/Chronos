@@ -122,6 +122,52 @@ class _FinancesScreenState extends State<FinancesScreen> {
     widget.store.persist();
   }
 
+  Future<void> _editBudgetDialog(BuildContext context, ChronosStore store) async {
+    final bCtrl = TextEditingController(
+      text: store.dailyAllowanceBase > 0 ? store.dailyAllowanceBase.toStringAsFixed(0) : '',
+    );
+    final gCtrl = TextEditingController(
+      text: store.savingsGoal > 0 ? store.savingsGoal.toStringAsFixed(0) : '1000',
+    );
+    await showDialog<void>(
+      context: context,
+      builder: (_) => AlertDialog(
+        backgroundColor: ChronosColors.surface,
+        title: const Text('Budget & Salvadanaio'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: bCtrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(labelText: 'Budget giornaliero (€)'),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: gCtrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(labelText: 'Obiettivo salvadanaio (€)'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Annulla')),
+          FilledButton(
+            onPressed: () {
+              store.dailyAllowanceBase = double.tryParse(bCtrl.text.replaceAll(',', '.')) ?? store.dailyAllowanceBase;
+              store.savingsGoal = (double.tryParse(gCtrl.text.replaceAll(',', '.')) ?? store.savingsGoal).clamp(1, 9999999);
+              store.persist();
+              Navigator.pop(context);
+            },
+            child: const Text('Salva'),
+          ),
+        ],
+      ),
+    );
+    bCtrl.dispose();
+    gCtrl.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final store = widget.store;
@@ -152,15 +198,27 @@ class _FinancesScreenState extends State<FinancesScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('LIBERO DA SPENDERE OGGI', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: ChronosColors.star, letterSpacing: 1.0)),
+                    Row(
+                      children: [
+                        const Expanded(
+                          child: Text('LIBERO OGGI', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: ChronosColors.star, letterSpacing: 1.0)),
+                        ),
+                        GestureDetector(
+                          onTap: () => _editBudgetDialog(context, store),
+                          child: const Icon(Icons.edit_outlined, size: 15, color: ChronosColors.star),
+                        ),
+                      ],
+                    ),
                     const SizedBox(height: 6),
                     Text(
                       '€${store.freeToSpendToday.toStringAsFixed(2)}',
                       style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900),
                     ),
                     Text(
-                      'Speso oggi €${store.spentToday.toStringAsFixed(2)}',
-                      style: const TextStyle(fontSize: 12, color: ChronosColors.textDim),
+                      store.dailyAllowanceBase > 0
+                          ? 'Budget €${store.dailyAllowanceBase.toStringAsFixed(0)} · Speso €${store.spentToday.toStringAsFixed(2)}'
+                          : 'Tocca la matita per impostare il budget',
+                      style: const TextStyle(fontSize: 11.5, color: ChronosColors.textDim),
                     ),
                   ],
                 ),

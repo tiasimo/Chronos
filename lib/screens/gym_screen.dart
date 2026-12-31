@@ -94,14 +94,15 @@ class _GymScreenState extends State<GymScreen> {
 
   void _addExerciseToActivePlan() {
     final name = _exNameCtrl.text.trim();
-    if (name.isEmpty) return;
+    final activePlan = widget.store.currentPlan;
+    if (name.isEmpty || activePlan == null) return;
     final setsCount = (int.tryParse(_exSetsCtrl.text) ?? 3).clamp(1, 12);
     final reps = (int.tryParse(_exRepsCtrl.text) ?? 10).clamp(1, 120);
     final weight = double.tryParse(_exWeightCtrl.text.replaceAll(',', '.')) ?? 0;
     final muscleInfo = _allMuscles.firstWhere((m) => m['key'] == _selectedMuscle);
     final isCardio = _selectedMuscle == 'cardio';
 
-    widget.store.currentPlan.exercises.add(
+    activePlan.exercises.add(
       WorkoutExercise(
         id: 'ex_${DateTime.now().millisecondsSinceEpoch}',
         name: name,
@@ -119,6 +120,7 @@ class _GymScreenState extends State<GymScreen> {
   void _logSessionToAgenda() {
     final store = widget.store;
     final plan = store.currentPlan;
+    if (plan == null) return;
     plan.trainedThisWeek = true;
     final exSummary = plan.exercises.map((e) => e.name).take(4).join(', ');
     store.addEvent(
@@ -203,41 +205,67 @@ class _GymScreenState extends State<GymScreen> {
         const SizedBox(height: 12),
 
         // Selettore Schede con spunta settimanale
-        SizedBox(
-          height: 44,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: store.workoutPlans.length,
-            separatorBuilder: (_, __) => const SizedBox(width: 8),
-            itemBuilder: (_, i) {
-              final p = store.workoutPlans[i];
-              final selected = i == store.activePlanIndex;
-              return ChoiceChip(
-                selected: selected,
-                avatar: Icon(
-                  p.trainedThisWeek
-                      ? Icons.check_circle_rounded
-                      : Icons.radio_button_unchecked_rounded,
-                  size: 16,
-                  color: p.trainedThisWeek ? ChronosColors.emerald : ChronosColors.textDim,
+        if (store.workoutPlans.isNotEmpty)
+          SizedBox(
+            height: 44,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: store.workoutPlans.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 8),
+              itemBuilder: (_, i) {
+                final p = store.workoutPlans[i];
+                final selected = i == store.activePlanIndex;
+                return ChoiceChip(
+                  selected: selected,
+                  avatar: Icon(
+                    p.trainedThisWeek
+                        ? Icons.check_circle_rounded
+                        : Icons.radio_button_unchecked_rounded,
+                    size: 16,
+                    color: p.trainedThisWeek ? ChronosColors.emerald : ChronosColors.textDim,
+                  ),
+                  label: Text(p.name),
+                  selectedColor: ChronosColors.sky.withValues(alpha: 0.25),
+                  side: BorderSide(
+                    color: selected
+                        ? ChronosColors.sky
+                        : p.trainedThisWeek
+                            ? ChronosColors.emerald.withValues(alpha: 0.45)
+                            : ChronosColors.stroke,
+                  ),
+                  onSelected: (_) {
+                    store.activePlanIndex = i;
+                    store.persist();
+                  },
+                );
+              },
+            ),
+          )
+        else
+          MonarchCard(
+            highlight: true,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Nessuna scheda creata',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
                 ),
-                label: Text(p.name),
-                selectedColor: ChronosColors.sky.withValues(alpha: 0.25),
-                side: BorderSide(
-                  color: selected
-                      ? ChronosColors.sky
-                      : p.trainedThisWeek
-                          ? ChronosColors.emerald.withValues(alpha: 0.45)
-                          : ChronosColors.stroke,
+                const SizedBox(height: 4),
+                const Text(
+                  'Crea la tua prima scheda personalizzata (es. Push Day, Pull Day, Leg Day) e aggiungi i tuoi esercizi.',
+                  style: TextStyle(fontSize: 12.5, color: ChronosColors.textDim),
                 ),
-                onSelected: (_) {
-                  store.activePlanIndex = i;
-                  store.persist();
-                },
-              );
-            },
+                const SizedBox(height: 10),
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(backgroundColor: ChronosColors.sky, foregroundColor: Colors.black),
+                  onPressed: () => setState(() => _showBuilder = true),
+                  icon: const Icon(Icons.add_rounded, size: 18),
+                  label: const Text('Crea la tua prima scheda'),
+                ),
+              ],
+            ),
           ),
-        ),
 
         // Editor / Creatore Scheda con TUTTI i gruppi muscolari + Cardio
         if (_showBuilder) ...[
@@ -263,7 +291,7 @@ class _GymScreenState extends State<GymScreen> {
                       child: TextField(
                         controller: _newPlanCtrl,
                         decoration: const InputDecoration(
-                          hintText: 'Es. Upper Power, Braccia & Core, Cardio HIIT...',
+                          hintText: 'Es. Push Day, Leg Day, Braccia & Core, Cardio HIIT...',
                         ),
                       ),
                     ),
@@ -275,80 +303,82 @@ class _GymScreenState extends State<GymScreen> {
                     ),
                   ],
                 ),
-                const Divider(height: 24, color: Colors.white12),
-                Text(
-                  'AGGIUNGI ESERCIZIO A "${plan.name.toUpperCase()}"',
-                  style: const TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w800,
-                    color: ChronosColors.accentHot,
-                    letterSpacing: 1.1,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _exNameCtrl,
-                  decoration: const InputDecoration(
-                    hintText: 'Nome esercizio (es. Curl Bilanciere EZ, Corsa 30m, Crunch...)',
-                  ),
-                ),
-                const SizedBox(height: 10),
-                DropdownButtonFormField<String>(
-                  initialValue: _selectedMuscle,
-                  dropdownColor: ChronosColors.surface,
-                  decoration: const InputDecoration(labelText: 'Gruppo muscolare / Cardio'),
-                  items: _allMuscles
-                      .map((m) => DropdownMenuItem(
-                            value: m['key'],
-                            child: Text(m['label']!),
-                          ))
-                      .toList(),
-                  onChanged: (v) {
-                    if (v != null) setState(() => _selectedMuscle = v);
-                  },
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _exSetsCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(labelText: 'Serie'),
-                      ),
+                if (plan != null) ...[
+                  const Divider(height: 24, color: Colors.white12),
+                  Text(
+                    'AGGIUNGI ESERCIZIO A "${plan.name.toUpperCase()}"',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: ChronosColors.accentHot,
+                      letterSpacing: 1.1,
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: _exRepsCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: InputDecoration(
-                          labelText: _selectedMuscle == 'cardio' ? 'Minuti' : 'Reps',
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _exNameCtrl,
+                    decoration: const InputDecoration(
+                      hintText: 'Nome esercizio (es. Panca Piana, Squat, Curl EZ, Corsa 30m...)',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    initialValue: _selectedMuscle,
+                    dropdownColor: ChronosColors.surface,
+                    decoration: const InputDecoration(labelText: 'Gruppo muscolare / Cardio'),
+                    items: _allMuscles
+                        .map((m) => DropdownMenuItem(
+                              value: m['key'],
+                              child: Text(m['label']!),
+                            ))
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) setState(() => _selectedMuscle = v);
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _exSetsCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(labelText: 'Serie'),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: _exWeightCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        decoration: InputDecoration(
-                          labelText: _selectedMuscle == 'cardio' ? 'Km / Liv.' : 'Kg',
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: _exRepsCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: InputDecoration(
+                            labelText: _selectedMuscle == 'cardio' ? 'Minuti' : 'Reps',
+                          ),
                         ),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton.icon(
-                    style: FilledButton.styleFrom(backgroundColor: ChronosColors.accent),
-                    onPressed: _addExerciseToActivePlan,
-                    icon: const Icon(Icons.add_rounded),
-                    label: const Text('Aggiungi esercizio alla scheda'),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: _exWeightCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          decoration: InputDecoration(
+                            labelText: _selectedMuscle == 'cardio' ? 'Km / Liv.' : 'Kg',
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(backgroundColor: ChronosColors.accent),
+                      onPressed: _addExerciseToActivePlan,
+                      icon: const Icon(Icons.add_rounded),
+                      label: const Text('Aggiungi esercizio alla scheda'),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -392,16 +422,17 @@ class _GymScreenState extends State<GymScreen> {
           ),
           const SizedBox(height: 12),
 
-          if (plan.exercises.isEmpty)
+          if (plan == null || plan.exercises.isEmpty)
             const MonarchCard(
               child: Center(
                 child: Text(
-                  'Scheda vuota. Premi "Crea / Modifica" in alto per aggiungere esercizi.',
+                  'Nessun esercizio presente. Premi "Crea / Modifica" in alto per creare una scheda e aggiungere esercizi.',
+                  textAlign: TextAlign.center,
                   style: TextStyle(color: ChronosColors.textDim),
                 ),
               ),
             )
-          else
+          else ...[
             ...plan.exercises.map((ex) => Padding(
                   padding: const EdgeInsets.only(bottom: 12),
                   child: MonarchCard(
@@ -495,62 +526,63 @@ class _GymScreenState extends State<GymScreen> {
                   ),
                 )),
 
-          // Registra in Agenda con data + ora opzionale
-          MonarchCard(
-            highlight: true,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'REGISTRA ALLENAMENTO IN AGENDA & OGGI',
-                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: ChronosColors.sky, letterSpacing: 1.1),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    OutlinedButton.icon(
-                      onPressed: () async {
-                        final picked = await showDatePicker(
-                          context: context,
-                          initialDate: DateTime.tryParse(_logDateIso) ?? DateTime.now(),
-                          firstDate: DateTime(2024),
-                          lastDate: DateTime(2032),
-                        );
-                        if (picked != null) setState(() => _logDateIso = ChronosStore.isoOf(picked));
-                      },
-                      icon: const Icon(Icons.calendar_today_rounded, size: 15),
-                      label: Text(_logDateIso),
-                    ),
-                    const SizedBox(width: 8),
-                    OutlinedButton.icon(
-                      onPressed: () async {
-                        final t = await showTimePicker(context: context, initialTime: TimeOfDay.now());
-                        if (t != null) {
-                          setState(() => _logTime = '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}');
-                        }
-                      },
-                      icon: const Icon(Icons.schedule_rounded, size: 15),
-                      label: Text(_logTime ?? 'Ora (opz.)'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: ChronosColors.emerald,
-                      foregroundColor: Colors.black,
-                      padding: const EdgeInsets.symmetric(vertical: 13),
-                    ),
-                    onPressed: _logSessionToAgenda,
-                    icon: const Icon(Icons.check_circle_rounded),
-                    label: const Text('Completa & Segna in Agenda (+120 XP)'),
+            // Registra in Agenda con data + ora opzionale
+            MonarchCard(
+              highlight: true,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'REGISTRA ALLENAMENTO IN AGENDA & OGGI',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: ChronosColors.sky, letterSpacing: 1.1),
                   ),
-                ),
-              ],
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          final picked = await showDatePicker(
+                            context: context,
+                            initialDate: DateTime.tryParse(_logDateIso) ?? DateTime.now(),
+                            firstDate: DateTime(2024),
+                            lastDate: DateTime(2032),
+                          );
+                          if (picked != null) setState(() => _logDateIso = ChronosStore.isoOf(picked));
+                        },
+                        icon: const Icon(Icons.calendar_today_rounded, size: 15),
+                        label: Text(_logDateIso),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          final t = await showTimePicker(context: context, initialTime: TimeOfDay.now());
+                          if (t != null) {
+                            setState(() => _logTime = '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}');
+                          }
+                        },
+                        icon: const Icon(Icons.schedule_rounded, size: 15),
+                        label: Text(_logTime ?? 'Ora (opz.)'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: ChronosColors.emerald,
+                        foregroundColor: Colors.black,
+                        padding: const EdgeInsets.symmetric(vertical: 13),
+                      ),
+                      onPressed: _logSessionToAgenda,
+                      icon: const Icon(Icons.check_circle_rounded),
+                      label: const Text('Completa & Segna in Agenda (+120 XP)'),
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
+          ],
         ] else if (_tab == 1) ...[
           MonarchCard(
             child: Column(
@@ -579,36 +611,47 @@ class _GymScreenState extends State<GymScreen> {
             ),
           ),
         ] else ...[
-          ...plan.exercises.map((ex) {
-            final base = ex.lastPr > 0 ? ex.lastPr : 50.0;
-            final series = [base * 0.84, base * 0.88, base * 0.91, base * 0.95, base * 0.98, base];
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: MonarchCard(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            ex.name,
-                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
-                          ),
-                        ),
-                        ChronosPill(
-                          label: 'PR ${base.toStringAsFixed(1)} ${ex.isCardio ? 'km' : 'kg'}',
-                          color: ChronosColors.star,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    MiniSparkline(values: series, color: ChronosColors.sky),
-                  ],
+          if (plan == null || plan.exercises.isEmpty)
+            const MonarchCard(
+              child: Center(
+                child: Text(
+                  'Aggiungi esercizi alla tua scheda per vedere i tuoi PR e le curve di progressione.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: ChronosColors.textDim),
                 ),
               ),
-            );
-          }),
+            )
+          else
+            ...plan.exercises.map((ex) {
+              final base = ex.lastPr > 0 ? ex.lastPr : 20.0;
+              final series = [base * 0.84, base * 0.88, base * 0.91, base * 0.95, base * 0.98, base];
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: MonarchCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              ex.name,
+                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                            ),
+                          ),
+                          ChronosPill(
+                            label: 'PR ${base.toStringAsFixed(1)} ${ex.isCardio ? 'km' : 'kg'}',
+                            color: ChronosColors.star,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      MiniSparkline(values: series, color: ChronosColors.sky),
+                    ],
+                  ),
+                ),
+              );
+            }),
         ],
       ],
     );

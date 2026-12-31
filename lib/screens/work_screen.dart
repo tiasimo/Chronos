@@ -20,6 +20,7 @@ class _WorkScreenState extends State<WorkScreen>
     with SingleTickerProviderStateMixin {
   int _selectedClientIdx = 0;
   bool _showNewTask = false;
+  bool _showNewClient = false;
   late final AnimationController _arcCtrl;
 
   final _clientCtrl = TextEditingController();
@@ -27,6 +28,11 @@ class _WorkScreenState extends State<WorkScreen>
   final _noteCtrl = TextEditingController();
   String _taskDateIso = ChronosStore.isoOf(DateTime.now());
   String? _taskTime;
+
+  final _newClientNameCtrl = TextEditingController();
+  final _newClientBlockCtrl = TextEditingController();
+  final _newClientGoalCtrl = TextEditingController();
+  final _newClientNotesCtrl = TextEditingController();
 
   @override
   void initState() {
@@ -41,7 +47,43 @@ class _WorkScreenState extends State<WorkScreen>
     _clientCtrl.dispose();
     _titleCtrl.dispose();
     _noteCtrl.dispose();
+    _newClientNameCtrl.dispose();
+    _newClientBlockCtrl.dispose();
+    _newClientGoalCtrl.dispose();
+    _newClientNotesCtrl.dispose();
     super.dispose();
+  }
+
+  void _addClient() {
+    final name = _newClientNameCtrl.text.trim();
+    if (name.isEmpty) return;
+    final idx = widget.store.ptClients.length + 1;
+    widget.store.ptClients.add(
+      PtClient(
+        id: 'pt_${DateTime.now().millisecondsSinceEpoch}',
+        name: name,
+        code: 'MK-${idx.toString().padLeft(2, '0')}',
+        time: '--:--',
+        block: _newClientBlockCtrl.text.trim().isEmpty
+            ? 'Programma Personalizzato'
+            : _newClientBlockCtrl.text.trim(),
+        nextGoal: _newClientGoalCtrl.text.trim().isEmpty
+            ? 'Obiettivo da definire'
+            : _newClientGoalCtrl.text.trim(),
+        targetKg: 60,
+        readiness: 85,
+        volumeDelta: '+0.0%',
+        notes: _newClientNotesCtrl.text.trim(),
+        trend: [50, 55, 58, 60, 62, 65],
+      ),
+    );
+    _selectedClientIdx = widget.store.ptClients.length - 1;
+    _newClientNameCtrl.clear();
+    _newClientBlockCtrl.clear();
+    _newClientGoalCtrl.clear();
+    _newClientNotesCtrl.clear();
+    setState(() => _showNewClient = false);
+    widget.store.persist();
   }
 
   void _addTask() {
@@ -103,18 +145,93 @@ class _WorkScreenState extends State<WorkScreen>
           title: 'Console Personal Trainer',
           subtitle: 'Telemetria clienti, schede in corso e note sempre visibili',
           accent: ChronosColors.cyan,
-          trailing: FilledButton.icon(
-            style: FilledButton.styleFrom(
-              backgroundColor: ChronosColors.cyan,
-              foregroundColor: Colors.black,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-            ),
-            onPressed: () => setState(() => _showNewTask = !_showNewTask),
-            icon: Icon(_showNewTask ? Icons.close_rounded : Icons.add_rounded, size: 17),
-            label: Text(_showNewTask ? 'Chiudi' : 'Nuova Scheda'),
+          trailing: Wrap(
+            spacing: 6,
+            children: [
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: ChronosColors.cyan,
+                  side: BorderSide(color: ChronosColors.cyan.withValues(alpha: 0.5)),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+                onPressed: () => setState(() {
+                  _showNewClient = !_showNewClient;
+                  if (_showNewClient) _showNewTask = false;
+                }),
+                icon: const Icon(Icons.person_add_alt_1_rounded, size: 16),
+                label: const Text('Cliente'),
+              ),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: ChronosColors.cyan,
+                  foregroundColor: Colors.black,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+                onPressed: () => setState(() {
+                  _showNewTask = !_showNewTask;
+                  if (_showNewTask) _showNewClient = false;
+                }),
+                icon: Icon(_showNewTask ? Icons.close_rounded : Icons.add_rounded, size: 17),
+                label: Text(_showNewTask ? 'Chiudi' : 'Scheda'),
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 14),
+
+        if (_showNewClient) ...[
+          StarkHoloCard(
+            accent: ChronosColors.cyan,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'NUOVO CLIENTE PT',
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: ChronosColors.cyan, letterSpacing: 1.1),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _newClientNameCtrl,
+                  decoration: const InputDecoration(hintText: 'Nome cliente (es. Marco R.)'),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _newClientBlockCtrl,
+                        decoration: const InputDecoration(hintText: 'Blocco / Mesociclo'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: _newClientGoalCtrl,
+                        decoration: const InputDecoration(hintText: 'Obiettivo (es. Squat 90kg)'),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _newClientNotesCtrl,
+                  maxLines: 2,
+                  decoration: const InputDecoration(hintText: 'Note posturali / anamnesi iniziale...'),
+                ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(backgroundColor: ChronosColors.cyan, foregroundColor: Colors.black),
+                    onPressed: _addClient,
+                    child: const Text('Aggiungi Cliente'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+        ],
 
         if (_showNewTask) ...[
           StarkHoloCard(

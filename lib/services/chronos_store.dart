@@ -10,28 +10,29 @@ import 'health_connect_service.dart';
 
 class ChronosStore extends ChangeNotifier {
   ChronosStore() {
-    _seedDefaults();
+    _initCleanState();
   }
 
-  static const _prefsKey = 'chronos.state.v1';
+  static const _prefsKey = 'chronos.state.v2';
 
   final GistAtlasSyncService gistSync = GistAtlasSyncService();
   final HealthConnectService healthService = HealthConnectService();
 
   bool loaded = false;
+  bool onboardingCompleted = false;
   bool syncing = false;
-  String lastSyncMessage = 'Locale · Pronto per sync GitHub Gist';
+  String lastSyncMessage = 'Non collegato · Configura GitHub Gist per sync e Atlas';
 
-  // Profilo & Player RPG
-  String userName = 'Mattia';
-  String playerTitle = 'Monarca del Ferro';
-  String university = 'Scienze Motorie · 3° Anno';
-  String workRole = 'Personal Trainer';
-  int playerLevel = 14;
-  int playerXp = 720;
+  // Profilo & Player RPG (tutto pulito al primo avvio, compilato nel wizard)
+  String userName = '';
+  String playerTitle = '';
+  String university = '';
+  String workRole = '';
+  int playerLevel = 1;
+  int playerXp = 0;
   int playerXpMax = 1000;
-  int streakDays = 21;
-  Map<String, int> stats = {'FOR': 86, 'RES': 78, 'DIS': 82, 'INT': 74, 'CUL': 91};
+  int streakDays = 0;
+  Map<String, int> stats = {'FOR': 10, 'RES': 10, 'DIS': 10, 'INT': 10, 'CUL': 10};
 
   // Aspetto & Moduli
   bool unifiedTheme = false;
@@ -67,54 +68,54 @@ class ChronosStore extends ChangeNotifier {
   int activePlanIndex = 0;
   List<WorkoutPlan> workoutPlans = [];
 
-  // Studio Scienze Motorie
+  // Studio
   List<StudyExam> studyExams = [];
   List<StudySession> studySessions = [];
 
-  // Atlas Media Logs (immutabili)
+  // Atlas Media Logs (immutabili, popolati da lorewatch-sync.json)
   List<AtlasMediaLog> atlasLogs = [];
 
   // Lavoro PT (J.A.R.V.I.S.)
   List<PtClient> ptClients = [];
   List<PtTask> ptTasks = [];
 
-  // Salute & Galaxy Watch Ultra
-  int waterGlasses = 6;
+  // Salute & Galaxy Watch Ultra (tutto a 0 finché non sincronizzato o inserito)
+  int waterGlasses = 0;
   int waterGoal = 8;
-  int steps = 9420;
+  int steps = 0;
   int stepsGoal = 10000;
-  int heartRateNow = 62;
-  int restingHr = 48;
-  int hrvMs = 74;
-  int spo2Pct = 98;
-  int stressLevel = 24;
-  int readiness = 88;
-  double vo2Max = 54.2;
-  double sleepHours = 7.7;
-  int activeKcal = 540;
-  double bodyFatPct = 11.8;
-  double musclePct = 44.2;
-  int calories = 2480;
-  int caloriesGoal = 2800;
-  int protein = 178;
-  int proteinGoal = 195;
-  int carbs = 268;
-  int carbsGoal = 310;
-  int fats = 71;
-  int fatsGoal = 80;
-  int mood = 4;
-  double energy = 82;
-  List<double> hrDaySeries = [52, 48, 66, 158, 72, 94, 82, 62];
-  List<double> hrWeekSeries = [68, 76, 74, 62, 79, 71, 65];
-  List<double> hrMonthSeries = [74, 72, 71, 70, 69, 68, 67, 66];
+  int heartRateNow = 0;
+  int restingHr = 0;
+  int hrvMs = 0;
+  int spo2Pct = 0;
+  int stressLevel = 0;
+  int readiness = 0;
+  double vo2Max = 0;
+  double sleepHours = 0;
+  int activeKcal = 0;
+  double bodyFatPct = 0;
+  double musclePct = 0;
+  int calories = 0;
+  int caloriesGoal = 2500;
+  int protein = 0;
+  int proteinGoal = 160;
+  int carbs = 0;
+  int carbsGoal = 280;
+  int fats = 0;
+  int fatsGoal = 75;
+  int mood = 3;
+  double energy = 50;
+  List<double> hrDaySeries = [];
+  List<double> hrWeekSeries = [];
+  List<double> hrMonthSeries = [];
 
-  // Finanze (strettamente isolate dall'Agenda!)
-  double monthlyIncome = 2150;
-  double fixedBills = 780;
-  double savingsMonthly = 500;
-  double dailyAllowanceBase = 63;
-  double savingsJar = 1950;
-  double savingsGoal = 3000;
+  // Finanze (strettamente isolate dall'Agenda! Tutto pulito da zero)
+  double monthlyIncome = 0;
+  double fixedBills = 0;
+  double savingsMonthly = 0;
+  double dailyAllowanceBase = 0;
+  double savingsJar = 0;
+  double savingsGoal = 1000;
   List<FinanceTransaction> transactions = [];
   List<SharedAdvance> advances = [];
 
@@ -126,328 +127,10 @@ class ChronosStore extends ChangeNotifier {
     return '${monday.year}-W${DateFormat('MM-dd').format(monday)}';
   }
 
-  void _seedDefaults() {
+  void _initCleanState() {
     final now = DateTime.now();
-    final today = isoOf(now);
     lastWorkoutWeekKey = _isoWeekKey(now);
     currentSeason = _seasonFromMonth(now.month);
-
-    externalCalendars = [
-      ExternalCalendar(id: 'c1', name: 'Google Calendar (Personale)', source: 'Google', colorHex: 0xFF8C7CFF, enabled: true),
-      ExternalCalendar(id: 'c2', name: 'Samsung Calendar (One UI)', source: 'Samsung', colorHex: 0xFF38BDF8, enabled: false),
-      ExternalCalendar(id: 'c3', name: 'Università · Scienze Motorie', source: 'URL .ics', colorHex: 0xFFFFC23A, enabled: true),
-      ExternalCalendar(id: 'c4', name: 'Sala Pesi & Clienti PT', source: 'Google', colorHex: 0xFF34D399, enabled: true),
-    ];
-
-    events = [
-      ChronosEvent(
-        id: 'e1',
-        title: 'Push Day · Dominio del Ferro',
-        subtitle: 'Palestra · Forza & Ipertrofia',
-        dateIso: today,
-        time: '09:30',
-        notes: 'Obiettivo 105 kg × 5 su Panca Piana. Attenzione al fermo al petto.',
-        sourceModule: 'gym',
-        colorHex: 0xFF38BDF8,
-        done: true,
-        xp: 85,
-        stat: 'FOR',
-      ),
-      ChronosEvent(
-        id: 'e2',
-        title: 'Studio Scienze Motorie · Biomeccanica',
-        subtitle: '45 min · Leve articolari',
-        dateIso: today,
-        time: '15:00',
-        notes: 'Ripassare momenti torcenti e leva di 3° genere.',
-        sourceModule: 'study',
-        colorHex: 0xFFFFC23A,
-        done: false,
-        xp: 100,
-        stat: 'INT',
-      ),
-      ChronosEvent(
-        id: 'e3',
-        title: 'Sessioni Personal Trainer in sala',
-        subtitle: 'Marco R., Giulia V., Luca B.',
-        dateIso: today,
-        time: '16:30',
-        notes: 'Portare metro e tablet per analisi video squat di Luca.',
-        sourceModule: 'work',
-        colorHex: 0xFF34D399,
-        done: true,
-        xp: 75,
-        stat: 'DIS',
-      ),
-      ChronosEvent(
-        id: 'e4',
-        title: 'Prenotare appello Fisiologia',
-        subtitle: 'Promemoria',
-        dateIso: today,
-        time: '19:30',
-        notes: 'Controllare finestra iscrizioni sul portale universitario.',
-        sourceModule: 'reminder',
-        colorHex: 0xFFFFC23A,
-        done: false,
-        xp: 40,
-        stat: 'DIS',
-      ),
-    ];
-
-    workoutPlans = [
-      WorkoutPlan(
-        id: 'p1',
-        name: 'Push Day · Dominio del Ferro',
-        tag: 'Forza & Ipertrofia',
-        trainedThisWeek: true,
-        exercises: [
-          WorkoutExercise(
-            id: 'ex1',
-            name: 'Panca Piana Bilanciere',
-            muscle: 'chest',
-            muscleLabel: 'Pettorali',
-            lastPr: 105,
-            sets: [
-              WorkoutSet(weight: 95, reps: 6, done: true),
-              WorkoutSet(weight: 100, reps: 5, done: true),
-              WorkoutSet(weight: 105, reps: 5, done: false),
-              WorkoutSet(weight: 107.5, reps: 5, done: false),
-            ],
-          ),
-          WorkoutExercise(
-            id: 'ex2',
-            name: 'Spinte Manubri Inclinata 30°',
-            muscle: 'shoulders',
-            muscleLabel: 'Spalle / Deltoidi',
-            lastPr: 36,
-            sets: [
-              WorkoutSet(weight: 32, reps: 8, done: true),
-              WorkoutSet(weight: 34, reps: 8, done: false),
-              WorkoutSet(weight: 36, reps: 8, done: false),
-            ],
-          ),
-          WorkoutExercise(
-            id: 'ex3',
-            name: 'Dip Parallele Zavorrate',
-            muscle: 'triceps',
-            muscleLabel: 'Tricipiti',
-            lastPr: 25,
-            sets: [
-              WorkoutSet(weight: 20, reps: 8),
-              WorkoutSet(weight: 22.5, reps: 8),
-              WorkoutSet(weight: 25, reps: 6),
-            ],
-          ),
-        ],
-      ),
-      WorkoutPlan(
-        id: 'p2',
-        name: 'Pull Day · Ombra del Dorso',
-        tag: 'Trazione & Spessore',
-        exercises: [
-          WorkoutExercise(
-            id: 'ex4',
-            name: 'Trazioni Zavorrate',
-            muscle: 'back',
-            muscleLabel: 'Dorsali & Trapezi',
-            lastPr: 22.5,
-            sets: [WorkoutSet(weight: 15, reps: 8), WorkoutSet(weight: 20, reps: 6), WorkoutSet(weight: 22.5, reps: 5)],
-          ),
-          WorkoutExercise(
-            id: 'ex5',
-            name: 'Curl Manubri Alternato',
-            muscle: 'biceps',
-            muscleLabel: 'Bicipiti',
-            lastPr: 20,
-            sets: [WorkoutSet(weight: 16, reps: 10), WorkoutSet(weight: 18, reps: 10), WorkoutSet(weight: 18, reps: 8)],
-          ),
-        ],
-      ),
-      WorkoutPlan(
-        id: 'p3',
-        name: 'Leg Day · Pilastri',
-        tag: 'Forza Gambe',
-        exercises: [
-          WorkoutExercise(
-            id: 'ex6',
-            name: 'Back Squat High Bar',
-            muscle: 'quads',
-            muscleLabel: 'Quadricipiti',
-            lastPr: 135,
-            sets: [WorkoutSet(weight: 115, reps: 6), WorkoutSet(weight: 125, reps: 5), WorkoutSet(weight: 135, reps: 5)],
-          ),
-          WorkoutExercise(
-            id: 'ex7',
-            name: 'Romanian Deadlift (RDL)',
-            muscle: 'hamstrings',
-            muscleLabel: 'Femorali',
-            lastPr: 115,
-            sets: [WorkoutSet(weight: 95, reps: 8), WorkoutSet(weight: 105, reps: 8), WorkoutSet(weight: 110, reps: 8)],
-          ),
-          WorkoutExercise(
-            id: 'ex8',
-            name: 'Calf Raise in Piedi',
-            muscle: 'calves',
-            muscleLabel: 'Polpacci',
-            lastPr: 80,
-            sets: [WorkoutSet(weight: 70, reps: 15), WorkoutSet(weight: 75, reps: 15)],
-          ),
-        ],
-      ),
-    ];
-
-    studyExams = [
-      StudyExam(id: 'sx1', name: 'Fisiologia dell’Esercizio', dateIso: isoOf(now.add(const Duration(days: 19))), cfu: 12, progress: 0.80),
-      StudyExam(id: 'sx2', name: 'Biomeccanica & Chinesiologia', dateIso: isoOf(now.add(const Duration(days: 30))), cfu: 9, progress: 0.64),
-      StudyExam(id: 'sx3', name: 'Metodologia dell’Allenamento', dateIso: isoOf(now.add(const Duration(days: 44))), cfu: 10, progress: 0.92),
-    ];
-
-    studySessions = [
-      StudySession(
-        id: 'ss1',
-        course: 'Biomeccanica & Chinesiologia',
-        topic: 'Leve articolari & Momenti torcenti',
-        durationMins: 45,
-        notes: 'Rivedere leva di 3° genere sul bicipite brachiale e formule di momento resistente.',
-        dateIso: today,
-        time: '15:00',
-      ),
-      StudySession(
-        id: 'ss2',
-        course: 'Fisiologia dell’Esercizio',
-        topic: 'Sistemi energetici · Soglia lattacida',
-        durationMins: 50,
-        notes: 'Focus su glicolisi anaerobica, lattato ematico (4 mmol/L) e recupero EPOC.',
-        dateIso: today,
-        time: '16:00',
-      ),
-    ];
-
-    atlasLogs = [
-      AtlasMediaLog(
-        id: 'al1',
-        title: 'Solo Leveling: Ragnarok',
-        subtitle: 'Cap. 44 · 38 pagine lette',
-        type: 'Manga',
-        isRead: true,
-        timestampMs: DateTime(now.year, now.month, now.day, 13, 20).millisecondsSinceEpoch,
-        durationMins: 18,
-        pages: 38,
-        accentHex: 0xFF38BDF8,
-      ),
-      AtlasMediaLog(
-        id: 'al2',
-        title: 'Re:Zero − Starting Life in Another World',
-        subtitle: 'S3 · Ep. 12 — La voce oltre la nebbia',
-        type: 'Anime',
-        isRead: false,
-        timestampMs: DateTime(now.year, now.month, now.day, 21, 15).millisecondsSinceEpoch,
-        durationMins: 24,
-        accentHex: 0xFF8C7CFF,
-      ),
-      AtlasMediaLog(
-        id: 'al3',
-        title: 'Il Signore degli Anelli · Le Due Torri',
-        subtitle: 'Extended Edition · 1h 52m visti',
-        type: 'Film',
-        isRead: false,
-        timestampMs: DateTime(now.year, now.month, now.day, 22, 00).millisecondsSinceEpoch,
-        durationMins: 112,
-        accentHex: 0xFFFFC23A,
-      ),
-    ];
-
-    ptClients = [
-      PtClient(
-        id: 'pt1',
-        name: 'Marco R.',
-        code: 'MK-01',
-        time: '16:30',
-        block: 'Ipertrofia Upper · Mesociclo 2',
-        nextGoal: 'Panca 85kg × 6',
-        targetKg: 85,
-        readiness: 92,
-        volumeDelta: '+6.8%',
-        notes: 'Stabilizzazione scapolare ottimale; +2.5kg su panca piana senza perdita di velocità.',
-        trend: [62, 68, 71, 76, 82, 86],
-        done: true,
-      ),
-      PtClient(
-        id: 'pt2',
-        name: 'Giulia V.',
-        code: 'MK-02',
-        time: '17:30',
-        block: 'Lower Body & Mobilità Caviglia',
-        nextGoal: 'RDL 70kg × 8',
-        targetKg: 70,
-        readiness: 86,
-        volumeDelta: '+4.2%',
-        notes: 'Dorsiflessione caviglia SX +12%. Controllo eccentrico 3-1-1 su Bulgarian Split Squat.',
-        trend: [54, 58, 60, 65, 69, 74],
-        done: true,
-      ),
-      PtClient(
-        id: 'pt3',
-        name: 'Luca B.',
-        code: 'MK-03',
-        time: '18:30',
-        block: 'Valutazione Posturale & Squat',
-        nextGoal: 'Squat 90kg × 5',
-        targetKg: 90,
-        readiness: 79,
-        volumeDelta: '+3.1%',
-        notes: 'Registrare clip laterale in accosciata completa; mobilità toracica 8 min pre-carico.',
-        trend: [48, 52, 51, 57, 61, 64],
-      ),
-    ];
-
-    ptTasks = [
-      PtTask(
-        id: 'ptk1',
-        client: 'Marco R.',
-        title: 'Scheda Mesociclo 3 · Upper Focus',
-        note: 'Inserire panca inclinata 30° manubri 4×8 RIR 2, sostituire croci cavi con chest fly.',
-        dateIso: today,
-        status: 'doing',
-      ),
-      PtTask(
-        id: 'ptk2',
-        client: 'Luca B.',
-        title: 'Scheda Mobilità + Squat Progression',
-        note: 'Box squat 3×6 fermo 2s per correggere butt-wink in buca.',
-        dateIso: today,
-        status: 'todo',
-      ),
-    ];
-
-    transactions = [
-      FinanceTransaction(id: 'f1', title: 'Whey Isolate & Creatina', category: 'Palestra & Integratori', amount: -42.0, dateIso: today),
-      FinanceTransaction(id: 'f2', title: 'Pranzo Poke Bowl', category: 'Cibo & Spesa', amount: -14.5, dateIso: today),
-      FinanceTransaction(id: 'f3', title: 'Pacchetto 10 lezioni PT · Marco', category: 'Entrata PT', amount: 350.0, dateIso: isoOf(now.subtract(const Duration(days: 1)))),
-    ];
-
-    advances = [
-      SharedAdvance(
-        id: 'ad1',
-        reason: 'Cena pizzeria gruppo',
-        total: 60.0,
-        dateIso: today,
-        splitEqual: true,
-        participants: [
-          DebtParticipant(name: 'Luca', share: 20.0),
-          DebtParticipant(name: 'Ale', share: 20.0),
-          DebtParticipant(name: 'Fede', share: 20.0, paid: true),
-        ],
-      ),
-      SharedAdvance(
-        id: 'ad2',
-        reason: 'Biglietti cinema IMAX',
-        total: 24.5,
-        dateIso: isoOf(now.subtract(const Duration(days: 2))),
-        splitEqual: false,
-        participants: [DebtParticipant(name: 'Marco', share: 24.5)],
-      ),
-    ];
   }
 
   static String _seasonFromMonth(int m) {
@@ -458,7 +141,7 @@ class ChronosStore extends ChangeNotifier {
   }
 
   // =========================================================================
-  // PERSISTENCE, WEEKLY RESET & CLOUD SYNC
+  // PERSISTENCE, ONBOARDING, WEEKLY RESET & CLOUD SYNC
   // =========================================================================
   Future<void> initialize() async {
     await gistSync.init();
@@ -474,9 +157,22 @@ class ChronosStore extends ChangeNotifier {
     _checkWeeklyWorkoutReset();
     loaded = true;
     notifyListeners();
-    if (gistSync.isConnected) {
+    if (onboardingCompleted && gistSync.isConnected) {
       syncAll();
     }
+  }
+
+  Future<void> completeOnboarding() async {
+    onboardingCompleted = true;
+    await persist();
+    if (gistSync.isConnected) {
+      await syncAll();
+    }
+  }
+
+  void reopenOnboarding() {
+    onboardingCompleted = false;
+    notifyListeners();
   }
 
   void _checkWeeklyWorkoutReset() {
@@ -498,7 +194,7 @@ class ChronosStore extends ChangeNotifier {
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_prefsKey, jsonEncode(toJson()));
-    if (gistSync.isConnected) {
+    if (onboardingCompleted && gistSync.isConnected) {
       gistSync.pushChronosState(toJson());
     }
   }
@@ -509,27 +205,28 @@ class ChronosStore extends ChangeNotifier {
     final err = await gistSync.connectToken(token);
     syncing = false;
     if (err == null) {
-      await syncAll();
+      await syncAll(allowPullRemoteProfile: !onboardingCompleted);
     } else {
       notifyListeners();
     }
     return err;
   }
 
-  Future<void> syncAll() async {
+  Future<void> syncAll({bool allowPullRemoteProfile = false}) async {
     if (!gistSync.isConnected) return;
     syncing = true;
     notifyListeners();
 
+    // 1) Ripristina da Gist se questo è un secondo dispositivo (es. Tab S10 Ultra dopo S26 Ultra)
     final remote = await gistSync.pullChronosState();
-    if (remote != null) {
-      final remoteTs = (remote['updatedAt'] as num?)?.toInt() ?? 0;
-      if (remoteTs > 0 && events.length <= 4) {
+    if (remote != null && remote['onboardingCompleted'] == true) {
+      final localEmpty = events.isEmpty && workoutPlans.isEmpty && studyExams.isEmpty;
+      if (allowPullRemoteProfile || localEmpty) {
         _applyJson(remote);
       }
     }
 
-    // 1) Import automatico da tiasimo/Atlas!
+    // 2) Import automatico da tiasimo/Atlas (`lorewatch-sync.json`)
     final atlas = await gistSync.fetchAtlasLogs();
     if (atlas.isNotEmpty) {
       final known = atlasLogs.map((a) => a.id).toSet();
@@ -541,30 +238,35 @@ class ChronosStore extends ChangeNotifier {
           final dt = item.dateTime;
           final iso = isoOf(dt);
           final hhmm = DateFormat('HH:mm').format(dt);
-          events.add(ChronosEvent(
-            id: 'ev_${item.id}',
-            title: item.title,
-            subtitle: 'Atlas · ${item.type} · ${item.subtitle}',
-            dateIso: iso,
-            time: hhmm,
-            notes: 'Sincronizzato automaticamente da tiasimo/Atlas (${item.durationMins} min).',
-            sourceModule: 'atlas',
-            colorHex: item.accentHex,
-            done: true,
-            xp: 15,
-            stat: 'CUL',
-          ));
+          final evId = 'ev_${item.id}';
+          if (!events.any((e) => e.id == evId)) {
+            events.add(ChronosEvent(
+              id: evId,
+              title: item.title,
+              subtitle: 'Atlas · ${item.type} · ${item.subtitle}',
+              dateIso: iso,
+              time: hhmm,
+              notes: 'Sincronizzato automaticamente da tiasimo/Atlas (${item.durationMins} min).',
+              sourceModule: 'atlas',
+              colorHex: item.accentHex,
+              done: true,
+              xp: 15,
+              stat: 'CUL',
+            ));
+          }
         }
       }
       atlasLogs.sort((a, b) => b.timestampMs.compareTo(a.timestampMs));
       lastSyncMessage = added > 0
-          ? 'Sync OK · +$added nuovi elementi da Atlas'
-          : 'Sync Gist & Atlas aggiornato (${DateFormat('HH:mm').format(DateTime.now())})';
+          ? 'Sync OK · +$added elementi importati da Atlas'
+          : 'Sync Atlas & Gist aggiornato (${DateFormat('HH:mm').format(DateTime.now())})';
     } else {
-      lastSyncMessage = 'Sync Gist aggiornato (${DateFormat('HH:mm').format(DateTime.now())})';
+      lastSyncMessage = gistSync.hasAtlasGist
+          ? 'Atlas collegato · Nessun nuovo log (${DateFormat('HH:mm').format(DateTime.now())})'
+          : 'Gist Chronos collegato · lorewatch-sync.json non trovato sull’account';
     }
 
-    // 2) Import da calendari .ics abilitati
+    // 3) Import da calendari .ics abilitati
     for (final cal in externalCalendars.where((c) => c.enabled && c.icsUrl.isNotEmpty)) {
       final icsEvents = await gistSync.fetchIcsEvents(cal);
       final existingIds = events.map((e) => e.id).toSet();
@@ -573,7 +275,9 @@ class ChronosStore extends ChangeNotifier {
       }
     }
 
-    await gistSync.pushChronosState(toJson());
+    if (onboardingCompleted) {
+      await gistSync.pushChronosState(toJson());
+    }
     syncing = false;
     await persist();
   }
@@ -582,7 +286,7 @@ class ChronosStore extends ChangeNotifier {
     final snap = await healthService.syncFromWatch();
     if (snap == null) return false;
     healthConnectEnabled = true;
-    steps = snap.steps > 0 ? snap.steps : steps;
+    steps = snap.steps;
     heartRateNow = snap.heartRateNow;
     restingHr = snap.restingHr;
     hrvMs = snap.hrvMs;
@@ -591,6 +295,12 @@ class ChronosStore extends ChangeNotifier {
     activeKcal = snap.activeKcal;
     bodyFatPct = snap.bodyFatPct;
     hrDaySeries = snap.dailyHrSeries;
+    if (hrWeekSeries.isEmpty && snap.heartRateNow > 0) {
+      hrWeekSeries = [snap.restingHr.toDouble(), snap.heartRateNow.toDouble()];
+    }
+    if (hrMonthSeries.isEmpty && snap.heartRateNow > 0) {
+      hrMonthSeries = [snap.restingHr.toDouble(), snap.heartRateNow.toDouble()];
+    }
     await persist();
     return true;
   }
@@ -641,16 +351,17 @@ class ChronosStore extends ChangeNotifier {
 
   void awardXp(int xp, String stat) {
     playerXp += xp;
-    if (playerXp >= playerXpMax) {
+    while (playerXp >= playerXpMax) {
       playerXp -= playerXpMax;
       playerLevel += 1;
     }
-    stats[stat] = ((stats[stat] ?? 70) + 1).clamp(1, 99);
+    stats[stat] = ((stats[stat] ?? 10) + 1).clamp(1, 99);
   }
 
   // Gym actions
-  WorkoutPlan get currentPlan =>
-      workoutPlans.isEmpty ? WorkoutPlan(id: 'empty', name: 'Nuova Scheda', tag: '', exercises: []) : workoutPlans[activePlanIndex.clamp(0, workoutPlans.length - 1)];
+  WorkoutPlan? get currentPlan => workoutPlans.isEmpty
+      ? null
+      : workoutPlans[activePlanIndex.clamp(0, workoutPlans.length - 1)];
 
   void resetWeeklyWorkouts() {
     for (final p in workoutPlans) {
@@ -669,13 +380,14 @@ class ChronosStore extends ChangeNotifier {
       .where((t) => t.amount < 0 && t.dateIso == todayIso)
       .fold(0.0, (a, t) => a + t.amount.abs());
 
-  double get freeToSpendToday => (dailyAllowanceBase - spentToday).clamp(0.0, 99999.0);
+  double get freeToSpendToday => (dailyAllowanceBase - spentToday).clamp(0.0, 999999.0);
 
   double get pendingAdvancesTotal => advances.fold(0.0, (a, d) => a + d.remaining);
 
   // Serialization
   Map<String, dynamic> toJson() => {
         'updatedAt': DateTime.now().millisecondsSinceEpoch,
+        'onboardingCompleted': onboardingCompleted,
         'userName': userName,
         'playerTitle': playerTitle,
         'university': university,
@@ -706,12 +418,24 @@ class ChronosStore extends ChangeNotifier {
         'hrvMs': hrvMs,
         'spo2Pct': spo2Pct,
         'sleepHours': sleepHours,
+        'activeKcal': activeKcal,
+        'bodyFatPct': bodyFatPct,
+        'musclePct': musclePct,
         'calories': calories,
+        'caloriesGoal': caloriesGoal,
         'protein': protein,
         'proteinGoal': proteinGoal,
+        'carbs': carbs,
+        'carbsGoal': carbsGoal,
+        'fats': fats,
+        'fatsGoal': fatsGoal,
         'mood': mood,
         'energy': energy,
+        'hrDaySeries': hrDaySeries,
+        'hrWeekSeries': hrWeekSeries,
+        'hrMonthSeries': hrMonthSeries,
         'monthlyIncome': monthlyIncome,
+        'dailyAllowanceBase': dailyAllowanceBase,
         'savingsJar': savingsJar,
         'savingsGoal': savingsGoal,
         'transactions': transactions.map((t) => t.toJson()).toList(),
@@ -719,6 +443,7 @@ class ChronosStore extends ChangeNotifier {
       };
 
   void _applyJson(Map<String, dynamic> j) {
+    onboardingCompleted = j['onboardingCompleted'] == true;
     userName = (j['userName'] ?? userName) as String;
     playerTitle = (j['playerTitle'] ?? playerTitle) as String;
     university = (j['university'] ?? university) as String;
@@ -765,12 +490,24 @@ class ChronosStore extends ChangeNotifier {
     hrvMs = (j['hrvMs'] as num?)?.toInt() ?? hrvMs;
     spo2Pct = (j['spo2Pct'] as num?)?.toInt() ?? spo2Pct;
     sleepHours = (j['sleepHours'] as num?)?.toDouble() ?? sleepHours;
+    activeKcal = (j['activeKcal'] as num?)?.toInt() ?? activeKcal;
+    bodyFatPct = (j['bodyFatPct'] as num?)?.toDouble() ?? bodyFatPct;
+    musclePct = (j['musclePct'] as num?)?.toDouble() ?? musclePct;
     calories = (j['calories'] as num?)?.toInt() ?? calories;
+    caloriesGoal = (j['caloriesGoal'] as num?)?.toInt() ?? caloriesGoal;
     protein = (j['protein'] as num?)?.toInt() ?? protein;
     proteinGoal = (j['proteinGoal'] as num?)?.toInt() ?? proteinGoal;
+    carbs = (j['carbs'] as num?)?.toInt() ?? carbs;
+    carbsGoal = (j['carbsGoal'] as num?)?.toInt() ?? carbsGoal;
+    fats = (j['fats'] as num?)?.toInt() ?? fats;
+    fatsGoal = (j['fatsGoal'] as num?)?.toInt() ?? fatsGoal;
     mood = (j['mood'] as num?)?.toInt() ?? mood;
     energy = (j['energy'] as num?)?.toDouble() ?? energy;
+    if (j['hrDaySeries'] is List) hrDaySeries = (j['hrDaySeries'] as List).map((x) => (x as num).toDouble()).toList();
+    if (j['hrWeekSeries'] is List) hrWeekSeries = (j['hrWeekSeries'] as List).map((x) => (x as num).toDouble()).toList();
+    if (j['hrMonthSeries'] is List) hrMonthSeries = (j['hrMonthSeries'] as List).map((x) => (x as num).toDouble()).toList();
     monthlyIncome = (j['monthlyIncome'] as num?)?.toDouble() ?? monthlyIncome;
+    dailyAllowanceBase = (j['dailyAllowanceBase'] as num?)?.toDouble() ?? dailyAllowanceBase;
     savingsJar = (j['savingsJar'] as num?)?.toDouble() ?? savingsJar;
     savingsGoal = (j['savingsGoal'] as num?)?.toDouble() ?? savingsGoal;
     if (j['transactions'] is List) {

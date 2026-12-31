@@ -187,6 +187,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ),
                 const SizedBox(height: 12),
                 if (!store.gistSync.isConnected) ...[
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    margin: const EdgeInsets.only(bottom: 10),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.28),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: ChronosColors.champagne.withValues(alpha: 0.25)),
+                    ),
+                    child: const Text(
+                      'Inserisci il tuo GitHub Personal Access Token (classic, inizia con ghp_...) con permesso "gist" — lo stesso token usato su Atlas (lorewatch-sync.json).',
+                      style: TextStyle(fontSize: 12, color: ChronosColors.textDim, height: 1.35),
+                    ),
+                  ),
                   TextField(
                     controller: _tokenCtrl,
                     obscureText: true,
@@ -524,6 +537,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     },
                     icon: const Icon(Icons.save_rounded),
                     label: const Text('Salva Profilo'),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: store.reopenOnboarding,
+                    icon: const Icon(Icons.auto_fix_high_rounded, size: 18),
+                    label: const Text('Riapri configurazione guidata iniziale'),
                   ),
                 ),
               ],
