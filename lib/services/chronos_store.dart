@@ -8,26 +8,41 @@ import '../models/chronos_models.dart';
 import 'app_updater.dart';
 import 'gist_atlas_sync.dart';
 import 'health_connect_service.dart';
+import 'milan_feed_service.dart';
+import 'native_bridge.dart';
+import 'recurrence_engine.dart' as rec;
+import 'sync_merge.dart';
 
+/// Store centrale di Chronos v2.0 (`chronos.state.v3` locale + `chronos-v2-sync.json` su Gist).
+/// - Clean break v2: zero dati demo al primo avvio.
+/// - Distinzione netta `ItemKind.task` (va in Arretrati) vs `ItemKind.event` (mai in Arretrati).
+/// - Collegamento bidirezionale (`linkedId`) tra `ChronosItem` e `PtBrief`/`StudySession`/`StudyExam`.
+/// - Merge per singolo elemento (con tombstones) + propagazione Watch Ultra 2 S26 Ultra → Tab S10 Ultra.
+/// - Aggiornamento automatico Widget Android Calendario Mensile + Notifiche locali Android.
 class ChronosStore extends ChangeNotifier {
   ChronosStore() {
-    _initCleanState();
+    _initClean();
   }
 
-  static const _prefsKey = 'chronos.state.v2';
+  static const _prefsKey = 'chronos.state.v3';
 
   final GistAtlasSyncService gistSync = GistAtlasSyncService();
   final HealthConnectService healthService = HealthConnectService();
+  final MilanFeedService milanService = MilanFeedService();
+  final NativeBridgeService nativeBridge = NativeBridgeService();
   final AppUpdaterService updater = AppUpdaterService();
-
-  bool autoCheckUpdates = true;
 
   bool loaded = false;
   bool onboardingCompleted = false;
   bool syncing = false;
+  bool autoCheckUpdates = true;
+  bool milanCalendarEnabled = true;
+  int? milanNotifyBeforeMins = 30;
+  int lastMilanSyncMs = 0;
+  int lastLocalUpdatedAt = 0;
   String lastSyncMessage = 'Non collegato · Configura GitHub Gist per sync e Atlas';
 
-  // Profilo & Player RPG (tutto pulito al primo avvio, compilato nel wizard)
+  // Profilo & RPG (tutto pulito al primo avvio)
   String userName = '';
   String playerTitle = '';
   String university = '';
@@ -40,15 +55,15 @@ class ChronosStore extends ChangeNotifier {
 
   // Aspetto & Moduli
   bool unifiedTheme = false;
-  String currentSeason = 'winter'; // spring | summer | autumn | winter
+  String currentSeason = 'winter';
   Map<String, bool> modules = {
     'home': true,
     'calendar': true,
     'gym': true,
     'study': true,
-    'atlas': true,
     'work': true,
     'health': true,
+    'atlas': true,
     'finances': true,
   };
   Map<String, bool> subWidgets = {
@@ -60,14 +75,20 @@ class ChronosStore extends ChangeNotifier {
     'livingParticles': true,
   };
 
-  // Connessioni & Calendari esterni
+  // Obiettivi Salute
+  int waterGoal = 8;
+  int stepsGoal = 10000;
+  int caloriesGoal = 2500;
+  int proteinGoal = 160;
+  int carbsGoal = 280;
+  int fatsGoal = 75;
   bool healthConnectEnabled = false;
+
+  // Entità sincronizzate per singolo ID (con updatedAt / deletedAt tombstones)
   List<ExternalCalendar> externalCalendars = [];
+  List<ChronosItem> items = [];
 
-  // Motore unificato Eventi (Agenda + Oggi)
-  List<ChronosEvent> events = [];
-
-  // Palestra (con reset settimanale automatico!)
+  // Palestra (reset settimanale automatico ogni lunedì)
   String lastWorkoutWeekKey = '';
   int activePlanIndex = 0;
   List<WorkoutPlan> workoutPlans = [];
@@ -76,54 +97,26 @@ class ChronosStore extends ChangeNotifier {
   List<StudyExam> studyExams = [];
   List<StudySession> studySessions = [];
 
-  // Atlas Media Logs (immutabili, popolati da lorewatch-sync.json)
+  // Atlas Media Logs
   List<AtlasMediaLog> atlasLogs = [];
 
-  // Lavoro PT (J.A.R.V.I.S.)
+  // Lavoro PT operativo (1:N Clienti -> Schede da preparare)
   List<PtClient> ptClients = [];
-  List<PtTask> ptTasks = [];
+  List<PtBrief> ptBriefs = [];
 
-  // Salute & Galaxy Watch Ultra (tutto a 0 finché non sincronizzato o inserito)
-  int waterGlasses = 0;
-  int waterGoal = 8;
-  int steps = 0;
-  int stepsGoal = 10000;
-  int heartRateNow = 0;
-  int restingHr = 0;
-  int hrvMs = 0;
-  int spo2Pct = 0;
-  int stressLevel = 0;
-  int readiness = 0;
-  double vo2Max = 0;
-  double sleepHours = 0;
-  int activeKcal = 0;
-  double bodyFatPct = 0;
-  double musclePct = 0;
-  int calories = 0;
-  int caloriesGoal = 2500;
-  int protein = 0;
-  int proteinGoal = 160;
-  int carbs = 0;
-  int carbsGoal = 280;
-  int fats = 0;
-  int fatsGoal = 75;
-  int mood = 3;
-  double energy = 50;
-  List<double> hrDaySeries = [];
+  // Salute: storico giornaliero (YYYY-MM-DD -> DailyHealthLog) + serie HR 7g/30g
+  Map<String, DailyHealthLog> healthHistory = {};
   List<double> hrWeekSeries = [];
   List<double> hrMonthSeries = [];
 
-  // Finanze (strettamente isolate dall'Agenda! Tutto pulito da zero)
-  double monthlyIncome = 0;
-  double fixedBills = 0;
-  double savingsMonthly = 0;
+  // Finanze (strettamente isolate dall'Agenda!)
   double dailyAllowanceBase = 0;
   double savingsJar = 0;
   double savingsGoal = 1000;
   List<FinanceTransaction> transactions = [];
   List<SharedAdvance> advances = [];
 
-  static String isoOf(DateTime d) => DateFormat('yyyy-MM-dd').format(d);
+  static String isoOf(DateTime d) => rec.formatIsoDate(d);
   String get todayIso => isoOf(DateTime.now());
 
   static String _isoWeekKey(DateTime d) {
@@ -131,7 +124,7 @@ class ChronosStore extends ChangeNotifier {
     return '${monday.year}-W${DateFormat('MM-dd').format(monday)}';
   }
 
-  void _initCleanState() {
+  void _initClean() {
     final now = DateTime.now();
     lastWorkoutWeekKey = _isoWeekKey(now);
     currentSeason = _seasonFromMonth(now.month);
@@ -145,7 +138,76 @@ class ChronosStore extends ChangeNotifier {
   }
 
   // =========================================================================
-  // PERSISTENCE, ONBOARDING, WEEKLY RESET & CLOUD SYNC
+  // GETTERS ATTIVI (filtrano automaticamente i tombstones deletedAt != null)
+  // =========================================================================
+  List<ExternalCalendar> get activeCalendars =>
+      externalCalendars.where((c) => !c.isDeleted).toList();
+  List<WorkoutPlan> get activeWorkoutPlans =>
+      workoutPlans.where((p) => !p.isDeleted).toList();
+  List<StudyExam> get activeExams =>
+      studyExams.where((e) => !e.isDeleted).toList()
+        ..sort((a, b) => a.dateIso.compareTo(b.dateIso));
+  List<StudySession> get activeStudySessions =>
+      studySessions.where((s) => !s.isDeleted).toList()
+        ..sort((a, b) => b.dateIso.compareTo(a.dateIso));
+  List<PtClient> get activePtClients =>
+      ptClients.where((c) => !c.isDeleted).toList();
+  List<PtBrief> get activePtBriefs =>
+      ptBriefs.where((b) => !b.isDeleted).toList()
+        ..sort((a, b) => a.dueDateIso.compareTo(b.dueDateIso));
+  List<FinanceTransaction> get activeTransactions =>
+      transactions.where((t) => !t.isDeleted).toList();
+  List<SharedAdvance> get activeAdvances =>
+      advances.where((a) => !a.isDeleted).toList();
+
+  WorkoutPlan? get currentPlan {
+    final list = activeWorkoutPlans;
+    if (list.isEmpty) return null;
+    return list[activePlanIndex.clamp(0, list.length - 1)];
+  }
+
+  /// Record Salute di oggi (reset automatico pulito a mezzanotte mantenendo lo storico!).
+  DailyHealthLog get todayHealth => healthHistory.putIfAbsent(
+        todayIso,
+        () => DailyHealthLog(dateIso: todayIso),
+      );
+
+  List<double> hrSeriesFor(String period) {
+    if (period == 'day') return todayHealth.hrSamples;
+    if (period == 'week') return hrWeekSeries;
+    return hrMonthSeries;
+  }
+
+  List<ChronosItem> itemsForDate(String dateIso) =>
+      rec.itemsForDate(items, dateIso);
+
+  List<ChronosItem> get todayItems => itemsForDate(todayIso);
+
+  /// SOLO `ItemKind.task` scadute e non completate (deduplicate per ricorrenze).
+  List<ChronosItem> get overdueTasks => rec.computeOverdueTasks(items, todayIso);
+
+  /// Prossima partita AC Milan in programma e ultimo risultato.
+  ChronosItem? get nextMilanMatch {
+    final upcoming = items
+        .where((i) => !i.isDeleted && i.sourceModule == 'milan' && i.dateIso.compareTo(todayIso) >= 0)
+        .toList()
+      ..sort((a, b) => '${a.dateIso} ${a.time ?? ''}'.compareTo('${b.dateIso} ${b.time ?? ''}'));
+    return upcoming.isEmpty ? null : upcoming.first;
+  }
+
+  ChronosItem? get lastMilanResult {
+    final past = items
+        .where((i) =>
+            !i.isDeleted &&
+            i.sourceModule == 'milan' &&
+            (i.subtitle.contains('Risultato finale') || i.dateIso.compareTo(todayIso) < 0))
+        .toList()
+      ..sort((a, b) => b.dateIso.compareTo(a.dateIso));
+    return past.isEmpty ? null : past.first;
+  }
+
+  // =========================================================================
+  // INITIALIZE, PERSIST, WIDGET SNAPSHOT & NOTIFICATIONS
   // =========================================================================
   Future<void> initialize() async {
     await gistSync.init();
@@ -155,14 +217,17 @@ class ChronosStore extends ChangeNotifier {
       try {
         _applyJson(Map<String, dynamic>.from(jsonDecode(raw) as Map));
       } catch (e) {
-        debugPrint('Chronos load local error: $e');
+        debugPrint('Chronos v2 load error: $e');
       }
     }
     _checkWeeklyWorkoutReset();
     loaded = true;
     notifyListeners();
-    if (onboardingCompleted && gistSync.isConnected) {
-      syncAll();
+
+    if (onboardingCompleted) {
+      pushWidgetSnapshot();
+      if (milanCalendarEnabled) syncMilanIfStale();
+      if (gistSync.isConnected) syncAll();
     }
     if (autoCheckUpdates) {
       updater.checkForUpdates(silent: true);
@@ -172,9 +237,8 @@ class ChronosStore extends ChangeNotifier {
   Future<void> completeOnboarding() async {
     onboardingCompleted = true;
     await persist();
-    if (gistSync.isConnected) {
-      await syncAll();
-    }
+    if (milanCalendarEnabled) await syncMilan(force: true);
+    if (gistSync.isConnected) await syncAll();
   }
 
   void reopenOnboarding() {
@@ -193,70 +257,136 @@ class ChronosStore extends ChangeNotifier {
             s.done = false;
           }
         }
+        p.updatedAt = DateTime.now().millisecondsSinceEpoch;
       }
     }
   }
 
-  Future<void> persist() async {
+  Future<void> persist({bool syncCloud = true}) async {
+    lastLocalUpdatedAt = DateTime.now().millisecondsSinceEpoch;
     notifyListeners();
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_prefsKey, jsonEncode(toJson()));
-    if (onboardingCompleted && gistSync.isConnected) {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_prefsKey, jsonEncode(toJson()));
+    } catch (e) {
+      debugPrint('Persist local error: $e');
+    }
+    pushWidgetSnapshot();
+    rescheduleNotifications();
+    if (syncCloud && onboardingCompleted && gistSync.isConnected) {
       gistSync.pushChronosState(toJson());
     }
   }
 
+  /// Esporta i pallini mensili (±1 mese) per il Widget Android Calendario Mensile nativo.
+  Future<void> pushWidgetSnapshot() async {
+    final now = DateTime.now();
+    final dayDots = <String, List<int>>{};
+    final start = DateTime(now.year, now.month - 1, 1);
+    final end = DateTime(now.year, now.month + 2, 0);
+    var cur = start;
+    while (!cur.isAfter(end)) {
+      final iso = isoOf(cur);
+      final list = itemsForDate(iso);
+      if (list.isNotEmpty) {
+        dayDots[iso] = list.map((e) => e.colorHex).toSet().take(4).toList();
+      }
+      cur = cur.add(const Duration(days: 1));
+    }
+    await nativeBridge.updateMonthWidget({
+      'todayIso': todayIso,
+      'overdueCount': overdueTasks.length,
+      'dayDots': dayDots,
+    });
+  }
+
+  /// Rischedula le notifiche Android per i prossimi 14 giorni.
+  Future<void> rescheduleNotifications() async {
+    await nativeBridge.cancelAllNotifications();
+    final now = DateTime.now();
+    for (var offset = 0; offset < 14; offset++) {
+      final day = DateTime(now.year, now.month, now.day + offset);
+      final iso = isoOf(day);
+      for (final item in itemsForDate(iso)) {
+        if (item.kind == ItemKind.task && item.done) continue;
+        final minsBefore = item.reminderMinutesBefore;
+        if (minsBefore == null) continue;
+        final (hh, mm) = _parseTimeOrDefault(item.time);
+        final eventDt = DateTime(day.year, day.month, day.day, hh, mm);
+        final trigger = eventDt.subtract(Duration(minutes: minsBefore));
+        if (trigger.isAfter(now)) {
+          await nativeBridge.scheduleNotification(
+            id: ('${item.id}_$iso').hashCode & 0x7FFFFFFF,
+            title: item.title,
+            body: item.subtitle.isNotEmpty
+                ? '${item.time ?? 'Oggi'} · ${item.subtitle}'
+                : (item.time ?? 'Promemoria Chronos'),
+            triggerAtMs: trigger.millisecondsSinceEpoch,
+            dateIso: iso,
+          );
+        }
+      }
+    }
+  }
+
+  static (int, int) _parseTimeOrDefault(String? hhmm) {
+    if (hhmm == null || !hhmm.contains(':')) return (9, 0);
+    final parts = hhmm.split(':');
+    final h = int.tryParse(parts[0]) ?? 9;
+    final m = int.tryParse(parts[1]) ?? 0;
+    return (h.clamp(0, 23), m.clamp(0, 59));
+  }
+
+  // =========================================================================
+  // CLOUD SYNC (PER-ENTITY MERGE), ATLAS, AC MILAN & WATCH ULTRA 2
+  // =========================================================================
   Future<String?> connectGitHubToken(String token) async {
     syncing = true;
     notifyListeners();
     final err = await gistSync.connectToken(token);
     syncing = false;
     if (err == null) {
-      await syncAll(allowPullRemoteProfile: !onboardingCompleted);
+      await syncAll(allowPullProfile: !onboardingCompleted);
     } else {
       notifyListeners();
     }
     return err;
   }
 
-  Future<void> syncAll({bool allowPullRemoteProfile = false}) async {
+  Future<void> syncAll({bool allowPullProfile = false}) async {
     if (!gistSync.isConnected) return;
     syncing = true;
     notifyListeners();
 
-    // 1) Ripristina da Gist se questo è un secondo dispositivo (es. Tab S10 Ultra dopo S26 Ultra)
     final remote = await gistSync.pullChronosState();
-    if (remote != null && remote['onboardingCompleted'] == true) {
-      final localEmpty = events.isEmpty && workoutPlans.isEmpty && studyExams.isEmpty;
-      if (allowPullRemoteProfile || localEmpty) {
-        _applyJson(remote);
-      }
+    if (remote != null) {
+      _mergeRemoteState(remote, allowPullProfile: allowPullProfile);
     }
 
-    // 2) Import automatico da tiasimo/Atlas (`lorewatch-sync.json`)
+    // 1. Import automatico da tiasimo/Atlas (`lorewatch-sync.json`)
     final atlas = await gistSync.fetchAtlasLogs();
+    var addedAtlas = 0;
     if (atlas.isNotEmpty) {
       final known = atlasLogs.map((a) => a.id).toSet();
-      var added = 0;
-      for (final item in atlas) {
-        if (known.add(item.id)) {
-          atlasLogs.insert(0, item);
-          added++;
-          final dt = item.dateTime;
+      for (final log in atlas) {
+        if (known.add(log.id)) {
+          atlasLogs.insert(0, log);
+          addedAtlas++;
+          final dt = log.dateTime;
           final iso = isoOf(dt);
           final hhmm = DateFormat('HH:mm').format(dt);
-          final evId = 'ev_${item.id}';
-          if (!events.any((e) => e.id == evId)) {
-            events.add(ChronosEvent(
+          final evId = 'ev_${log.id}';
+          if (!items.any((e) => e.id == evId)) {
+            items.add(ChronosItem(
               id: evId,
-              title: item.title,
-              subtitle: 'Atlas · ${item.type} · ${item.subtitle}',
+              kind: ItemKind.event, // MAI in arretrati!
+              title: log.title,
+              subtitle: 'Atlas · ${log.type} · ${log.subtitle}',
               dateIso: iso,
               time: hhmm,
-              notes: 'Sincronizzato automaticamente da tiasimo/Atlas (${item.durationMins} min).',
+              notes: 'Sincronizzato automaticamente da tiasimo/Atlas (${log.durationMins} min).',
               sourceModule: 'atlas',
-              colorHex: item.accentHex,
-              done: true,
+              colorHex: log.accentHex,
               xp: 15,
               stat: 'CUL',
             ));
@@ -264,94 +394,597 @@ class ChronosStore extends ChangeNotifier {
         }
       }
       atlasLogs.sort((a, b) => b.timestampMs.compareTo(a.timestampMs));
-      lastSyncMessage = added > 0
-          ? 'Sync OK · +$added elementi importati da Atlas'
-          : 'Sync Atlas & Gist aggiornato (${DateFormat('HH:mm').format(DateTime.now())})';
-    } else {
-      lastSyncMessage = gistSync.hasAtlasGist
-          ? 'Atlas collegato · Nessun nuovo log (${DateFormat('HH:mm').format(DateTime.now())})'
-          : 'Gist Chronos collegato · lorewatch-sync.json non trovato sull’account';
     }
 
-    // 3) Import da calendari .ics abilitati
-    for (final cal in externalCalendars.where((c) => c.enabled && c.icsUrl.isNotEmpty)) {
-      final icsEvents = await gistSync.fetchIcsEvents(cal);
-      final existingIds = events.map((e) => e.id).toSet();
-      for (final e in icsEvents) {
-        if (existingIds.add(e.id)) events.add(e);
+    // 2. Import calendari esterni .ics (con RRULE!)
+    for (final cal in activeCalendars.where((c) => c.enabled && c.icsUrl.isNotEmpty)) {
+      final icsItems = await gistSync.fetchIcsEvents(cal);
+      final existingIds = items.map((e) => e.id).toSet();
+      for (final item in icsItems) {
+        if (existingIds.add(item.id)) items.add(item);
       }
     }
+
+    // 3. AC Milan se abilitato
+    if (milanCalendarEnabled) {
+      await syncMilanIfStale(persistAfter: false);
+    }
+
+    lastSyncMessage = addedAtlas > 0
+        ? 'Sync OK · +$addedAtlas nuovi titoli da Atlas'
+        : 'Sync Cloud & Atlas aggiornato (${DateFormat('HH:mm').format(DateTime.now())})';
 
     if (onboardingCompleted) {
       await gistSync.pushChronosState(toJson());
     }
     syncing = false;
-    await persist();
+    await persist(syncCloud: false);
+  }
+
+  Future<void> syncMilanIfStale({bool persistAfter = true}) async {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    if (nowMs - lastMilanSyncMs < const Duration(hours: 6).inMilliseconds) return;
+    await syncMilan(force: true, persistAfter: persistAfter);
+  }
+
+  Future<void> syncMilan({bool force = false, bool persistAfter = true}) async {
+    if (!milanCalendarEnabled && !force) return;
+    final matches = await milanService.fetchMilanMatches(
+      reminderMinutesBefore: milanNotifyBeforeMins,
+    );
+    if (matches.isEmpty) return;
+    lastMilanSyncMs = DateTime.now().millisecondsSinceEpoch;
+    for (final m in matches) {
+      final idx = items.indexWhere((e) => e.id == m.id);
+      if (idx == -1) {
+        items.add(m);
+      } else {
+        // Aggiorna orario e risultato finale
+        items[idx].title = m.title;
+        items[idx].subtitle = m.subtitle;
+        items[idx].dateIso = m.dateIso;
+        items[idx].time = m.time;
+        items[idx].reminderMinutesBefore = m.reminderMinutesBefore;
+        items[idx].markUpdated();
+      }
+    }
+    if (persistAfter) await persist();
   }
 
   Future<bool> syncWatchUltra() async {
     final snap = await healthService.syncFromWatch();
     if (snap == null) return false;
+    final hasAnyRealData = snap.steps > 0 ||
+        snap.heartRateNow > 0 ||
+        snap.restingHr > 0 ||
+        snap.hrvMs > 0 ||
+        snap.spo2Pct > 0 ||
+        snap.sleepHours > 0 ||
+        snap.activeKcal > 0 ||
+        snap.bodyFatPct > 0 ||
+        snap.dailyHrSeries.isNotEmpty ||
+        snap.weeklyHrSeries.isNotEmpty ||
+        snap.monthlyHrSeries.isNotEmpty;
+    // Review Focus #2: un dispositivo con Health Connect vuoto (es. Tab S10 Ultra)
+    // NON deve mai marcare fromWatch=true né sovrascrivere i dati Watch del Galaxy S26 Ultra!
+    if (!hasAnyRealData) return false;
+
     healthConnectEnabled = true;
-    steps = snap.steps;
-    heartRateNow = snap.heartRateNow;
-    restingHr = snap.restingHr;
-    hrvMs = snap.hrvMs;
-    spo2Pct = snap.spo2Pct;
-    sleepHours = snap.sleepHours;
-    activeKcal = snap.activeKcal;
-    bodyFatPct = snap.bodyFatPct;
-    hrDaySeries = snap.dailyHrSeries;
-    if (hrWeekSeries.isEmpty && snap.heartRateNow > 0) {
-      hrWeekSeries = [snap.restingHr.toDouble(), snap.heartRateNow.toDouble()];
-    }
-    if (hrMonthSeries.isEmpty && snap.heartRateNow > 0) {
-      hrMonthSeries = [snap.restingHr.toDouble(), snap.heartRateNow.toDouble()];
-    }
+    final log = todayHealth;
+    if (snap.steps > 0) log.steps = snap.steps;
+    if (snap.heartRateNow > 0) log.heartRateNow = snap.heartRateNow;
+    if (snap.restingHr > 0) log.restingHr = snap.restingHr;
+    if (snap.hrvMs > 0) log.hrvMs = snap.hrvMs;
+    if (snap.spo2Pct > 0) log.spo2Pct = snap.spo2Pct;
+    if (snap.sleepHours > 0) log.sleepHours = snap.sleepHours;
+    if (snap.activeKcal > 0) log.activeKcal = snap.activeKcal;
+    if (snap.bodyFatPct > 0) log.bodyFatPct = snap.bodyFatPct;
+    if (snap.dailyHrSeries.isNotEmpty) log.hrSamples = snap.dailyHrSeries;
+    log.fromWatch = true;
+    log.updatedAt = DateTime.now().millisecondsSinceEpoch;
+    if (snap.weeklyHrSeries.isNotEmpty) hrWeekSeries = snap.weeklyHrSeries;
+    if (snap.monthlyHrSeries.isNotEmpty) hrMonthSeries = snap.monthlyHrSeries;
     await persist();
     return true;
   }
 
   // =========================================================================
-  // UNIFIED EVENT ENGINE (View Notes, Add, Edit, Delete, Toggle across Oggi & Agenda!)
+  // UNIFIED ITEM ACTIONS + 2-WAY DOMAIN LINKING (PT Briefs, Study, Exams)
   // =========================================================================
-  List<ChronosEvent> eventsForDate(String dateIso) {
-    final list = events.where((e) => e.dateIso == dateIso).toList();
-    list.sort((a, b) => (a.time ?? '00:00').compareTo(b.time ?? '00:00'));
-    return list;
-  }
-
-  List<ChronosEvent> get todayEvents => eventsForDate(todayIso);
-
-  void addEvent(ChronosEvent ev) {
-    events.insert(0, ev);
+  void addItem(ChronosItem item) {
+    final existingIdx = items.indexWhere((e) => e.id == item.id);
+    if (existingIdx != -1) {
+      items[existingIdx] = item;
+    } else {
+      items.insert(0, item);
+    }
     persist();
   }
 
-  void updateEvent(String id, {String? title, String? subtitle, String? dateIso, String? time, String? notes}) {
-    final idx = events.indexWhere((e) => e.id == id);
+  void updateItem(
+    String id, {
+    String? title,
+    String? subtitle,
+    String? dateIso,
+    String? time,
+    String? notes,
+    ItemKind? kind,
+    RecurrenceRule? recurrence,
+    int? reminderMinutesBefore,
+    bool clearReminder = false,
+  }) {
+    final idx = items.indexWhere((e) => e.id == id);
     if (idx == -1) return;
-    final ev = events[idx];
-    if (title != null) ev.title = title;
-    if (subtitle != null) ev.subtitle = subtitle;
-    if (dateIso != null) ev.dateIso = dateIso;
-    ev.time = (time != null && time.trim().isNotEmpty) ? time.trim() : null;
-    if (notes != null) ev.notes = notes;
+    final item = items[idx];
+    if (title != null) item.title = title;
+    if (subtitle != null) item.subtitle = subtitle;
+    if (dateIso != null) item.dateIso = dateIso;
+    if (time != null) item.time = time.trim().isNotEmpty ? time.trim() : null;
+    if (notes != null) item.notes = notes;
+    if (kind != null) item.kind = kind;
+    if (recurrence != null) item.recurrence = recurrence;
+    if (clearReminder) {
+      item.reminderMinutesBefore = null;
+    } else if (reminderMinutesBefore != null) {
+      item.reminderMinutesBefore = reminderMinutesBefore;
+    }
+    item.markUpdated();
+    _propagateItemUpdateToDomain(item);
     persist();
   }
 
-  void deleteEvent(String id) {
-    events.removeWhere((e) => e.id == id);
-    persist();
-  }
-
-  void toggleEventDone(String id) {
-    final idx = events.indexWhere((e) => e.id == id);
+  void toggleTaskDone(String id, {String? occurrenceDateIso}) {
+    final idx = items.indexWhere((e) => e.id == id);
     if (idx == -1) return;
-    final ev = events[idx];
-    ev.done = !ev.done;
-    if (ev.done) {
-      awardXp(ev.xp, ev.stat);
+    final item = items[idx];
+    if (item.kind != ItemKind.task) return;
+
+    bool nowDone;
+    if (item.recurrence.isRepeating) {
+      final key = occurrenceDateIso ?? todayIso;
+      if (item.completedDates.contains(key)) {
+        item.completedDates.remove(key);
+        nowDone = false;
+      } else {
+        item.completedDates.add(key);
+        nowDone = true;
+      }
+    } else {
+      item.done = !item.done;
+      nowDone = item.done;
+    }
+    item.markUpdated();
+    if (nowDone) awardXp(item.xp, item.stat);
+    _propagateItemUpdateToDomain(item, doneOverride: nowDone);
+    persist();
+  }
+
+  void postponeTaskToToday(String id, {String? occurrenceDateIso}) {
+    final idx = items.indexWhere((e) => e.id == id);
+    if (idx == -1) return;
+    final item = items[idx];
+    if (item.recurrence.isRepeating && occurrenceDateIso != null) {
+      // Per task ricorrente: marca saltata/archiviata quella vecchia occorrenza (oggi ha già la sua)
+      if (!item.completedDates.contains(occurrenceDateIso)) {
+        item.completedDates.add(occurrenceDateIso);
+      }
+    } else {
+      item.dateIso = todayIso;
+    }
+    item.markUpdated();
+    _propagateItemUpdateToDomain(item);
+    persist();
+  }
+
+  /// Soft-delete (tombstone) dell'elemento.
+  /// Review Focus #3: eliminare una Task collegata a un `PtBrief` non elimina MAI `PtClient` né i suoi contatti!
+  void deleteItem(String id) {
+    final idx = items.indexWhere((e) => e.id == id);
+    if (idx == -1) return;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final item = items[idx];
+    item.deletedAt = nowMs;
+    item.updatedAt = nowMs;
+
+    if (item.linkedId != null) {
+      // Scollega / archivia il brief o la sessione di studio, MAI il cliente PT!
+      for (final b in ptBriefs) {
+        if (b.id == item.linkedId) {
+          b.deletedAt = nowMs;
+          b.updatedAt = nowMs;
+        }
+      }
+      for (final s in studySessions) {
+        if (s.id == item.linkedId) {
+          s.deletedAt = nowMs;
+          s.updatedAt = nowMs;
+        }
+      }
+      for (final ex in studyExams) {
+        if (ex.id == item.linkedId) {
+          ex.deletedAt = nowMs;
+          ex.updatedAt = nowMs;
+        }
+      }
+    }
+    persist();
+  }
+
+  void _propagateItemUpdateToDomain(ChronosItem item, {bool? doneOverride}) {
+    if (item.linkedId == null) return;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    for (final b in ptBriefs) {
+      if (b.id == item.linkedId) {
+        b.dueDateIso = item.dateIso;
+        b.dueTime = item.time;
+        if (doneOverride != null) {
+          b.status = doneOverride ? 'done' : 'doing';
+        }
+        b.updatedAt = nowMs;
+      }
+    }
+    for (final s in studySessions) {
+      if (s.id == item.linkedId) {
+        s.dateIso = item.dateIso;
+        s.time = item.time;
+        if (doneOverride != null) s.done = doneOverride;
+        s.updatedAt = nowMs;
+      }
+    }
+    for (final ex in studyExams) {
+      if (ex.id == item.linkedId) {
+        ex.dateIso = item.dateIso;
+        ex.time = item.time;
+        ex.updatedAt = nowMs;
+      }
+    }
+  }
+
+  // =========================================================================
+  // PT CLIENTS & BRIEFS (1:N + 2-WAY AGENDA TASK)
+  // =========================================================================
+  PtClient addPtClient({
+    required String name,
+    String phone = '',
+    String email = '',
+    String instagram = '',
+    String notes = '',
+  }) {
+    final c = PtClient(
+      id: 'ptc_${DateTime.now().millisecondsSinceEpoch}',
+      name: name,
+      phone: phone,
+      email: email,
+      instagram: instagram,
+      notes: notes,
+    );
+    ptClients.insert(0, c);
+    persist();
+    return c;
+  }
+
+  PtBrief addPtBrief({
+    required String clientId,
+    required String title,
+    required String dueDateIso,
+    String? dueTime,
+    int daysPerWeek = 3,
+    String split = '',
+    int durationMins = 60,
+    String notes = '',
+    int? reminderMinutesBefore = 60,
+  }) {
+    final brief = PtBrief(
+      id: 'ptb_${DateTime.now().millisecondsSinceEpoch}',
+      clientId: clientId,
+      title: title,
+      dueDateIso: dueDateIso,
+      dueTime: dueTime,
+      daysPerWeek: daysPerWeek,
+      split: split,
+      durationMins: durationMins,
+      notes: notes,
+      status: 'todo',
+    );
+    ptBriefs.insert(0, brief);
+
+    final matchingClients = ptClients.where((c) => c.id == clientId);
+    final clientName = matchingClients.isEmpty ? 'Cliente PT' : matchingClients.first.name;
+    final splitText = split.isNotEmpty ? ' · $split' : '';
+    items.insert(
+      0,
+      ChronosItem(
+        id: 'task_${brief.id}',
+        kind: ItemKind.task, // Scade in "In arretrato" se non consegnata!
+        title: 'Scheda $clientName · $title',
+        subtitle: '$daysPerWeek gg/sett$splitText · $durationMins min',
+        dateIso: dueDateIso,
+        time: dueTime,
+        notes: notes,
+        sourceModule: 'work',
+        colorHex: 0xFF3CDDC7,
+        xp: 75,
+        stat: 'DIS',
+        linkedId: brief.id,
+        reminderMinutesBefore: reminderMinutesBefore,
+      ),
+    );
+    persist();
+    return brief;
+  }
+
+  void cyclePtBriefStatus(String briefId) {
+    final matches = ptBriefs.where((x) => x.id == briefId);
+    if (matches.isEmpty) return;
+    final b = matches.first;
+    b.status = b.status == 'todo' ? 'doing' : (b.status == 'doing' ? 'done' : 'todo');
+    b.updatedAt = DateTime.now().millisecondsSinceEpoch;
+    for (final it in items) {
+      if (it.linkedId == briefId) {
+        it.done = b.status == 'done';
+        it.markUpdated();
+      }
+    }
+    if (b.status == 'done') awardXp(75, 'DIS');
+    persist();
+  }
+
+  void updatePtClient(PtClient client) {
+    client.updatedAt = DateTime.now().millisecondsSinceEpoch;
+    persist();
+  }
+
+  void deletePtClient(String clientId) {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    for (final c in ptClients) {
+      if (c.id == clientId) {
+        c.deletedAt = nowMs;
+        c.updatedAt = nowMs;
+      }
+    }
+    persist();
+  }
+
+  void deletePtBrief(String briefId) {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    for (final b in ptBriefs) {
+      if (b.id == briefId) {
+        b.deletedAt = nowMs;
+        b.updatedAt = nowMs;
+      }
+    }
+    for (final it in items) {
+      if (it.linkedId == briefId) {
+        it.deletedAt = nowMs;
+        it.updatedAt = nowMs;
+      }
+    }
+    persist();
+  }
+
+  // =========================================================================
+  // STUDY, GYM & FINANCES HELPERS
+  // =========================================================================
+  void addStudyExam({
+    required String name,
+    required String dateIso,
+    String? time,
+    required int cfu,
+    int? reminderMinutesBefore = 1440,
+  }) {
+    final ex = StudyExam(
+      id: 'sx_${DateTime.now().millisecondsSinceEpoch}',
+      name: name,
+      dateIso: dateIso,
+      time: time,
+      cfu: cfu,
+    );
+    studyExams.add(ex);
+    items.insert(
+      0,
+      ChronosItem(
+        id: 'ev_${ex.id}',
+        kind: ItemKind.event,
+        title: 'Esame: $name',
+        subtitle: 'Scienze Motorie · $cfu CFU',
+        dateIso: dateIso,
+        time: time,
+        notes: 'Appello universitario ($cfu CFU).',
+        sourceModule: 'exam',
+        colorHex: 0xFFFFB4AB,
+        xp: 180,
+        stat: 'INT',
+        linkedId: ex.id,
+        reminderMinutesBefore: reminderMinutesBefore,
+      ),
+    );
+    persist();
+  }
+
+  void addStudySession({
+    required String course,
+    required String topic,
+    required int durationMins,
+    required String notes,
+    required String dateIso,
+    String? time,
+    int? reminderMinutesBefore = 15,
+  }) {
+    final ss = StudySession(
+      id: 'ss_${DateTime.now().millisecondsSinceEpoch}',
+      course: course,
+      topic: topic,
+      durationMins: durationMins,
+      notes: notes,
+      dateIso: dateIso,
+      time: time,
+    );
+    studySessions.insert(0, ss);
+    items.insert(
+      0,
+      ChronosItem(
+        id: 'task_${ss.id}',
+        kind: ItemKind.task,
+        title: 'Studio · $course',
+        subtitle: '$durationMins min · $topic',
+        dateIso: dateIso,
+        time: time,
+        notes: notes,
+        sourceModule: 'study',
+        colorHex: 0xFFEEC063,
+        xp: 80,
+        stat: 'INT',
+        linkedId: ss.id,
+        reminderMinutesBefore: reminderMinutesBefore,
+      ),
+    );
+    persist();
+  }
+
+  void toggleStudySessionDone(String sessionId) {
+    final matches = studySessions.where((x) => x.id == sessionId);
+    if (matches.isEmpty) return;
+    final s = matches.first;
+    s.done = !s.done;
+    s.updatedAt = DateTime.now().millisecondsSinceEpoch;
+    for (final it in items) {
+      if (it.linkedId == sessionId) {
+        it.done = s.done;
+        it.markUpdated();
+      }
+    }
+    if (s.done) awardXp(80, 'INT');
+    persist();
+  }
+
+  void deleteStudyExam(String examId) {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    for (final ex in studyExams) {
+      if (ex.id == examId) {
+        ex.deletedAt = nowMs;
+        ex.updatedAt = nowMs;
+      }
+    }
+    for (final it in items) {
+      if (it.linkedId == examId) {
+        it.deletedAt = nowMs;
+        it.updatedAt = nowMs;
+      }
+    }
+    persist();
+  }
+
+  void deleteStudySession(String sessionId) {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    for (final s in studySessions) {
+      if (s.id == sessionId) {
+        s.deletedAt = nowMs;
+        s.updatedAt = nowMs;
+      }
+    }
+    for (final it in items) {
+      if (it.linkedId == sessionId) {
+        it.deletedAt = nowMs;
+        it.updatedAt = nowMs;
+      }
+    }
+    persist();
+  }
+
+  void addWorkoutPlan(WorkoutPlan plan) {
+    workoutPlans.add(plan);
+    activePlanIndex = activeWorkoutPlans.length - 1;
+    persist();
+  }
+
+  void deleteWorkoutPlan(String planId) {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    for (final p in workoutPlans) {
+      if (p.id == planId) {
+        p.deletedAt = nowMs;
+        p.updatedAt = nowMs;
+      }
+    }
+    if (activePlanIndex >= activeWorkoutPlans.length) {
+      activePlanIndex = activeWorkoutPlans.isEmpty ? 0 : activeWorkoutPlans.length - 1;
+    }
+    persist();
+  }
+
+  void addExternalCalendar(ExternalCalendar cal) {
+    externalCalendars.add(cal);
+    persist();
+  }
+
+  void deleteExternalCalendar(String calId) {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    for (final c in externalCalendars) {
+      if (c.id == calId) {
+        c.deletedAt = nowMs;
+        c.updatedAt = nowMs;
+      }
+    }
+    persist();
+  }
+
+  void addFinanceTransaction(FinanceTransaction tx) {
+    transactions.insert(0, tx);
+    persist();
+  }
+
+  void deleteFinanceTransaction(String txId) {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    for (final t in transactions) {
+      if (t.id == txId) {
+        t.deletedAt = nowMs;
+        t.updatedAt = nowMs;
+      }
+    }
+    persist();
+  }
+
+  void addSharedAdvance(SharedAdvance adv) {
+    advances.insert(0, adv);
+    persist();
+  }
+
+  void toggleAdvanceParticipantPaid(String advId, int participantIndex) {
+    final matches = advances.where((a) => a.id == advId);
+    if (matches.isEmpty) return;
+    final adv = matches.first;
+    if (participantIndex < 0 || participantIndex >= adv.participants.length) return;
+    adv.participants[participantIndex].paid = !adv.participants[participantIndex].paid;
+    adv.updatedAt = DateTime.now().millisecondsSinceEpoch;
+    persist();
+  }
+
+  void deleteSharedAdvance(String advId) {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    for (final a in advances) {
+      if (a.id == advId) {
+        a.deletedAt = nowMs;
+        a.updatedAt = nowMs;
+      }
+    }
+    persist();
+  }
+
+  void addToSavingsJar(double delta) {
+    savingsJar = (savingsJar + delta).clamp(0.0, 9999999.0);
+    awardXp(15, 'DIS');
+    persist();
+  }
+
+  void resetWeeklyWorkouts() {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    for (final p in workoutPlans) {
+      p.trainedThisWeek = false;
+      for (final ex in p.exercises) {
+        for (final s in ex.sets) {
+          s.done = false;
+        }
+      }
+      p.updatedAt = nowMs;
     }
     persist();
   }
@@ -365,36 +998,27 @@ class ChronosStore extends ChangeNotifier {
     stats[stat] = ((stats[stat] ?? 10) + 1).clamp(1, 99);
   }
 
-  // Gym actions
-  WorkoutPlan? get currentPlan => workoutPlans.isEmpty
-      ? null
-      : workoutPlans[activePlanIndex.clamp(0, workoutPlans.length - 1)];
-
-  void resetWeeklyWorkouts() {
-    for (final p in workoutPlans) {
-      p.trainedThisWeek = false;
-      for (final ex in p.exercises) {
-        for (final s in ex.sets) {
-          s.done = false;
-        }
-      }
-    }
-    persist();
-  }
-
-  // Finances calculations (strictly inside Finanze)
-  double get spentToday => transactions
+  double get spentToday => activeTransactions
       .where((t) => t.amount < 0 && t.dateIso == todayIso)
       .fold(0.0, (a, t) => a + t.amount.abs());
 
-  double get freeToSpendToday => (dailyAllowanceBase - spentToday).clamp(0.0, 999999.0);
+  double get freeToSpendToday =>
+      (dailyAllowanceBase - spentToday).clamp(0.0, 999999.0);
 
-  double get pendingAdvancesTotal => advances.fold(0.0, (a, d) => a + d.remaining);
+  double get pendingAdvancesTotal =>
+      activeAdvances.fold(0.0, (a, d) => a + d.remaining);
 
-  // Serialization
+  // =========================================================================
+  // SERIALIZATION & PER-ENTITY MERGE
+  // =========================================================================
   Map<String, dynamic> toJson() => {
+        'schemaVersion': 2,
         'updatedAt': DateTime.now().millisecondsSinceEpoch,
         'onboardingCompleted': onboardingCompleted,
+        'autoCheckUpdates': autoCheckUpdates,
+        'milanCalendarEnabled': milanCalendarEnabled,
+        'milanNotifyBeforeMins': milanNotifyBeforeMins,
+        'lastMilanSyncMs': lastMilanSyncMs,
         'userName': userName,
         'playerTitle': playerTitle,
         'university': university,
@@ -404,45 +1028,27 @@ class ChronosStore extends ChangeNotifier {
         'streakDays': streakDays,
         'stats': stats,
         'unifiedTheme': unifiedTheme,
-        'autoCheckUpdates': autoCheckUpdates,
         'currentSeason': currentSeason,
         'modules': modules,
         'subWidgets': subWidgets,
+        'waterGoal': waterGoal,
+        'stepsGoal': stepsGoal,
+        'caloriesGoal': caloriesGoal,
+        'proteinGoal': proteinGoal,
+        'carbsGoal': carbsGoal,
+        'fatsGoal': fatsGoal,
         'lastWorkoutWeekKey': lastWorkoutWeekKey,
         'externalCalendars': externalCalendars.map((c) => c.toJson()).toList(),
-        'events': events.map((e) => e.toJson()).toList(),
+        'items': items.map((e) => e.toJson()).toList(),
         'workoutPlans': workoutPlans.map((p) => p.toJson()).toList(),
         'studyExams': studyExams.map((e) => e.toJson()).toList(),
         'studySessions': studySessions.map((s) => s.toJson()).toList(),
         'atlasLogs': atlasLogs.map((a) => a.toJson()).toList(),
         'ptClients': ptClients.map((c) => c.toJson()).toList(),
-        'ptTasks': ptTasks.map((t) => t.toJson()).toList(),
-        'waterGlasses': waterGlasses,
-        'waterGoal': waterGoal,
-        'steps': steps,
-        'stepsGoal': stepsGoal,
-        'heartRateNow': heartRateNow,
-        'restingHr': restingHr,
-        'hrvMs': hrvMs,
-        'spo2Pct': spo2Pct,
-        'sleepHours': sleepHours,
-        'activeKcal': activeKcal,
-        'bodyFatPct': bodyFatPct,
-        'musclePct': musclePct,
-        'calories': calories,
-        'caloriesGoal': caloriesGoal,
-        'protein': protein,
-        'proteinGoal': proteinGoal,
-        'carbs': carbs,
-        'carbsGoal': carbsGoal,
-        'fats': fats,
-        'fatsGoal': fatsGoal,
-        'mood': mood,
-        'energy': energy,
-        'hrDaySeries': hrDaySeries,
+        'ptBriefs': ptBriefs.map((b) => b.toJson()).toList(),
+        'healthHistory': {for (final e in healthHistory.entries) e.key: e.value.toJson()},
         'hrWeekSeries': hrWeekSeries,
         'hrMonthSeries': hrMonthSeries,
-        'monthlyIncome': monthlyIncome,
         'dailyAllowanceBase': dailyAllowanceBase,
         'savingsJar': savingsJar,
         'savingsGoal': savingsGoal,
@@ -451,7 +1057,12 @@ class ChronosStore extends ChangeNotifier {
       };
 
   void _applyJson(Map<String, dynamic> j) {
+    lastLocalUpdatedAt = (j['updatedAt'] as num?)?.toInt() ?? lastLocalUpdatedAt;
     onboardingCompleted = j['onboardingCompleted'] == true;
+    autoCheckUpdates = j['autoCheckUpdates'] != false;
+    milanCalendarEnabled = j['milanCalendarEnabled'] != false;
+    milanNotifyBeforeMins = (j['milanNotifyBeforeMins'] as num?)?.toInt();
+    lastMilanSyncMs = (j['lastMilanSyncMs'] as num?)?.toInt() ?? 0;
     userName = (j['userName'] ?? userName) as String;
     playerTitle = (j['playerTitle'] ?? playerTitle) as String;
     university = (j['university'] ?? university) as String;
@@ -460,17 +1071,22 @@ class ChronosStore extends ChangeNotifier {
     playerXp = (j['playerXp'] as num?)?.toInt() ?? playerXp;
     streakDays = (j['streakDays'] as num?)?.toInt() ?? streakDays;
     unifiedTheme = j['unifiedTheme'] == true;
-    autoCheckUpdates = j['autoCheckUpdates'] != false;
     currentSeason = (j['currentSeason'] ?? currentSeason) as String;
     lastWorkoutWeekKey = (j['lastWorkoutWeekKey'] ?? lastWorkoutWeekKey) as String;
+    waterGoal = (j['waterGoal'] as num?)?.toInt() ?? waterGoal;
+    stepsGoal = (j['stepsGoal'] as num?)?.toInt() ?? stepsGoal;
+    caloriesGoal = (j['caloriesGoal'] as num?)?.toInt() ?? caloriesGoal;
+    proteinGoal = (j['proteinGoal'] as num?)?.toInt() ?? proteinGoal;
+    carbsGoal = (j['carbsGoal'] as num?)?.toInt() ?? carbsGoal;
+    fatsGoal = (j['fatsGoal'] as num?)?.toInt() ?? fatsGoal;
     if (j['stats'] is Map) stats = {for (final e in (j['stats'] as Map).entries) '${e.key}': (e.value as num).toInt()};
     if (j['modules'] is Map) modules = {for (final e in (j['modules'] as Map).entries) '${e.key}': e.value == true};
     if (j['subWidgets'] is Map) subWidgets = {for (final e in (j['subWidgets'] as Map).entries) '${e.key}': e.value == true};
     if (j['externalCalendars'] is List) {
       externalCalendars = (j['externalCalendars'] as List).map((x) => ExternalCalendar.fromJson(Map<String, dynamic>.from(x as Map))).toList();
     }
-    if (j['events'] is List) {
-      events = (j['events'] as List).map((x) => ChronosEvent.fromJson(Map<String, dynamic>.from(x as Map))).toList();
+    if (j['items'] is List) {
+      items = (j['items'] as List).map((x) => ChronosItem.fromJson(Map<String, dynamic>.from(x as Map))).toList();
     }
     if (j['workoutPlans'] is List) {
       workoutPlans = (j['workoutPlans'] as List).map((x) => WorkoutPlan.fromJson(Map<String, dynamic>.from(x as Map))).toList();
@@ -487,35 +1103,17 @@ class ChronosStore extends ChangeNotifier {
     if (j['ptClients'] is List) {
       ptClients = (j['ptClients'] as List).map((x) => PtClient.fromJson(Map<String, dynamic>.from(x as Map))).toList();
     }
-    if (j['ptTasks'] is List) {
-      ptTasks = (j['ptTasks'] as List).map((x) => PtTask.fromJson(Map<String, dynamic>.from(x as Map))).toList();
+    if (j['ptBriefs'] is List) {
+      ptBriefs = (j['ptBriefs'] as List).map((x) => PtBrief.fromJson(Map<String, dynamic>.from(x as Map))).toList();
     }
-    waterGlasses = (j['waterGlasses'] as num?)?.toInt() ?? waterGlasses;
-    waterGoal = (j['waterGoal'] as num?)?.toInt() ?? waterGoal;
-    steps = (j['steps'] as num?)?.toInt() ?? steps;
-    stepsGoal = (j['stepsGoal'] as num?)?.toInt() ?? stepsGoal;
-    heartRateNow = (j['heartRateNow'] as num?)?.toInt() ?? heartRateNow;
-    restingHr = (j['restingHr'] as num?)?.toInt() ?? restingHr;
-    hrvMs = (j['hrvMs'] as num?)?.toInt() ?? hrvMs;
-    spo2Pct = (j['spo2Pct'] as num?)?.toInt() ?? spo2Pct;
-    sleepHours = (j['sleepHours'] as num?)?.toDouble() ?? sleepHours;
-    activeKcal = (j['activeKcal'] as num?)?.toInt() ?? activeKcal;
-    bodyFatPct = (j['bodyFatPct'] as num?)?.toDouble() ?? bodyFatPct;
-    musclePct = (j['musclePct'] as num?)?.toDouble() ?? musclePct;
-    calories = (j['calories'] as num?)?.toInt() ?? calories;
-    caloriesGoal = (j['caloriesGoal'] as num?)?.toInt() ?? caloriesGoal;
-    protein = (j['protein'] as num?)?.toInt() ?? protein;
-    proteinGoal = (j['proteinGoal'] as num?)?.toInt() ?? proteinGoal;
-    carbs = (j['carbs'] as num?)?.toInt() ?? carbs;
-    carbsGoal = (j['carbsGoal'] as num?)?.toInt() ?? carbsGoal;
-    fats = (j['fats'] as num?)?.toInt() ?? fats;
-    fatsGoal = (j['fatsGoal'] as num?)?.toInt() ?? fatsGoal;
-    mood = (j['mood'] as num?)?.toInt() ?? mood;
-    energy = (j['energy'] as num?)?.toDouble() ?? energy;
-    if (j['hrDaySeries'] is List) hrDaySeries = (j['hrDaySeries'] as List).map((x) => (x as num).toDouble()).toList();
+    if (j['healthHistory'] is Map) {
+      healthHistory = {
+        for (final e in (j['healthHistory'] as Map).entries)
+          '${e.key}': DailyHealthLog.fromJson(Map<String, dynamic>.from(e.value as Map)),
+      };
+    }
     if (j['hrWeekSeries'] is List) hrWeekSeries = (j['hrWeekSeries'] as List).map((x) => (x as num).toDouble()).toList();
     if (j['hrMonthSeries'] is List) hrMonthSeries = (j['hrMonthSeries'] as List).map((x) => (x as num).toDouble()).toList();
-    monthlyIncome = (j['monthlyIncome'] as num?)?.toDouble() ?? monthlyIncome;
     dailyAllowanceBase = (j['dailyAllowanceBase'] as num?)?.toDouble() ?? dailyAllowanceBase;
     savingsJar = (j['savingsJar'] as num?)?.toDouble() ?? savingsJar;
     savingsGoal = (j['savingsGoal'] as num?)?.toDouble() ?? savingsGoal;
@@ -524,6 +1122,97 @@ class ChronosStore extends ChangeNotifier {
     }
     if (j['advances'] is List) {
       advances = (j['advances'] as List).map((x) => SharedAdvance.fromJson(Map<String, dynamic>.from(x as Map))).toList();
+    }
+  }
+
+  void _mergeRemoteState(Map<String, dynamic> remote, {bool allowPullProfile = false}) {
+    final remoteUpdatedAt = (remote['updatedAt'] as num?)?.toInt() ?? 0;
+
+    if (allowPullProfile && remote['onboardingCompleted'] == true) {
+      userName = (remote['userName'] ?? userName) as String;
+      playerTitle = (remote['playerTitle'] ?? playerTitle) as String;
+      university = (remote['university'] ?? university) as String;
+      workRole = (remote['workRole'] ?? workRole) as String;
+      waterGoal = (remote['waterGoal'] as num?)?.toInt() ?? waterGoal;
+      stepsGoal = (remote['stepsGoal'] as num?)?.toInt() ?? stepsGoal;
+      proteinGoal = (remote['proteinGoal'] as num?)?.toInt() ?? proteinGoal;
+      dailyAllowanceBase = (remote['dailyAllowanceBase'] as num?)?.toDouble() ?? dailyAllowanceBase;
+    }
+
+    // Merge RPG progression (mantieni il progresso più alto tra S26 Ultra e Tab S10 Ultra)
+    final remLvl = (remote['playerLevel'] as num?)?.toInt() ?? 1;
+    final remXp = (remote['playerXp'] as num?)?.toInt() ?? 0;
+    if (remLvl > playerLevel || (remLvl == playerLevel && remXp > playerXp)) {
+      playerLevel = remLvl;
+      playerXp = remXp;
+    }
+    final remStreak = (remote['streakDays'] as num?)?.toInt() ?? 0;
+    if (remStreak > streakDays) streakDays = remStreak;
+    if (remote['stats'] is Map) {
+      for (final e in (remote['stats'] as Map).entries) {
+        final k = '${e.key}';
+        final v = (e.value as num).toInt();
+        if (v > (stats[k] ?? 0)) stats[k] = v;
+      }
+    }
+
+    // Merge scalar Finanze quando lo stato remoto è più recente
+    if (remoteUpdatedAt > lastLocalUpdatedAt) {
+      if (remote['savingsJar'] is num) savingsJar = (remote['savingsJar'] as num).toDouble();
+      if (remote['savingsGoal'] is num) savingsGoal = (remote['savingsGoal'] as num).toDouble();
+      if (remote['dailyAllowanceBase'] is num) {
+        dailyAllowanceBase = (remote['dailyAllowanceBase'] as num).toDouble();
+      }
+    }
+
+    if (remote['items'] is List) {
+      final rem = (remote['items'] as List).map((x) => ChronosItem.fromJson(Map<String, dynamic>.from(x as Map))).toList();
+      items = mergeById(items, rem, idOf: (e) => e.id, updatedAtOf: (e) => e.updatedAt);
+    }
+    if (remote['externalCalendars'] is List) {
+      final rem = (remote['externalCalendars'] as List).map((x) => ExternalCalendar.fromJson(Map<String, dynamic>.from(x as Map))).toList();
+      externalCalendars = mergeById(externalCalendars, rem, idOf: (e) => e.id, updatedAtOf: (e) => e.updatedAt);
+    }
+    if (remote['workoutPlans'] is List) {
+      final rem = (remote['workoutPlans'] as List).map((x) => WorkoutPlan.fromJson(Map<String, dynamic>.from(x as Map))).toList();
+      workoutPlans = mergeById(workoutPlans, rem, idOf: (e) => e.id, updatedAtOf: (e) => e.updatedAt);
+    }
+    if (remote['studyExams'] is List) {
+      final rem = (remote['studyExams'] as List).map((x) => StudyExam.fromJson(Map<String, dynamic>.from(x as Map))).toList();
+      studyExams = mergeById(studyExams, rem, idOf: (e) => e.id, updatedAtOf: (e) => e.updatedAt);
+    }
+    if (remote['studySessions'] is List) {
+      final rem = (remote['studySessions'] as List).map((x) => StudySession.fromJson(Map<String, dynamic>.from(x as Map))).toList();
+      studySessions = mergeById(studySessions, rem, idOf: (e) => e.id, updatedAtOf: (e) => e.updatedAt);
+    }
+    if (remote['ptClients'] is List) {
+      final rem = (remote['ptClients'] as List).map((x) => PtClient.fromJson(Map<String, dynamic>.from(x as Map))).toList();
+      ptClients = mergeById(ptClients, rem, idOf: (e) => e.id, updatedAtOf: (e) => e.updatedAt);
+    }
+    if (remote['ptBriefs'] is List) {
+      final rem = (remote['ptBriefs'] as List).map((x) => PtBrief.fromJson(Map<String, dynamic>.from(x as Map))).toList();
+      ptBriefs = mergeById(ptBriefs, rem, idOf: (e) => e.id, updatedAtOf: (e) => e.updatedAt);
+    }
+    if (remote['transactions'] is List) {
+      final rem = (remote['transactions'] as List).map((x) => FinanceTransaction.fromJson(Map<String, dynamic>.from(x as Map))).toList();
+      transactions = mergeById(transactions, rem, idOf: (e) => e.id, updatedAtOf: (e) => e.updatedAt);
+    }
+    if (remote['advances'] is List) {
+      final rem = (remote['advances'] as List).map((x) => SharedAdvance.fromJson(Map<String, dynamic>.from(x as Map))).toList();
+      advances = mergeById(advances, rem, idOf: (e) => e.id, updatedAtOf: (e) => e.updatedAt);
+    }
+    if (remote['healthHistory'] is Map) {
+      final rem = {
+        for (final e in (remote['healthHistory'] as Map).entries)
+          '${e.key}': DailyHealthLog.fromJson(Map<String, dynamic>.from(e.value as Map)),
+      };
+      healthHistory = mergeHealthLogs(healthHistory, rem);
+    }
+    if (remote['hrWeekSeries'] is List && (remote['hrWeekSeries'] as List).isNotEmpty) {
+      hrWeekSeries = (remote['hrWeekSeries'] as List).map((x) => (x as num).toDouble()).toList();
+    }
+    if (remote['hrMonthSeries'] is List && (remote['hrMonthSeries'] as List).isNotEmpty) {
+      hrMonthSeries = (remote['hrMonthSeries'] as List).map((x) => (x as num).toDouble()).toList();
     }
   }
 }

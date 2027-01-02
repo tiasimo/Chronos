@@ -6,26 +6,28 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
 import '../models/chronos_models.dart';
+import 'recurrence_engine.dart';
 
-/// Gestisce sia:
-/// 1) Il sync cloud multi-dispositivo di Chronos (`chronos-sync.json` su GitHub Gist privato)
-///    tra Galaxy S26 Ultra e Galaxy Tab S10 Ultra.
-/// 2) La lettura automatica del Gist privato di `tiasimo/Atlas` (`lorewatch-sync.json`)
-///    nel formato esatto di Atlas (`{"format":"lorewatch-sync","v":1,"gz":"..."}`),
-///    importando `progress` (film, serie, anime) e `manga_read` (manga/fumetti) con timestamp esatto.
+/// Gestisce:
+/// 1) Sync cloud v2 multi-dispositivo (`chronos-v2-sync.json`, clean break dalla v1).
+/// 2) Lettura automatica del Gist privato `tiasimo/Atlas` (`lorewatch-sync.json`)
+///    con decodifica `gz` + `progress` (film, serie, anime) + `manga_read` (manga/fumetti).
+/// 3) Import calendari `.ics` esterni con espansione `RRULE` e `TZID`.
 class GistAtlasSyncService {
   static const _api = 'https://api.github.com';
-  static const _chronosFile = 'chronos-sync.json';
+  static const _chronosFile = 'chronos-v2-sync.json';
   static const _atlasFile = 'lorewatch-sync.json';
   static const _storage = FlutterSecureStorage();
   static const _tokenKey = 'chronos.github.token';
 
   String? _token;
+  String? _githubLogin;
   String? _chronosGistId;
   String? _atlasGistId;
 
   bool get isConnected => _token != null && _token!.isNotEmpty;
   bool get hasAtlasGist => _atlasGistId != null;
+  String get githubLogin => _githubLogin ?? 'GitHub';
 
   Future<void> init() async {
     try {
@@ -37,7 +39,7 @@ class GistAtlasSyncService {
         'Authorization': 'Bearer $token',
         'Accept': 'application/vnd.github+json',
         'X-GitHub-Api-Version': '2022-11-28',
-        'User-Agent': 'Chronos-Flutter/1.0',
+        'User-Agent': 'Chronos-Flutter/2.0',
       };
 
   Future<String?> connectToken(String token) async {
@@ -53,8 +55,12 @@ class GistAtlasSyncService {
       if (scopes != null &&
           scopes.isNotEmpty &&
           !scopes.split(',').map((s) => s.trim()).contains('gist')) {
-        return 'Al token manca il permesso "gist". Rigeneralo con la spunta "gist".';
+        return 'Al token manca il permesso "gist". Rigeneralo spuntando "gist".';
       }
+      try {
+        final userMap = jsonDecode(res.body) as Map<String, dynamic>;
+        _githubLogin = userMap['login'] as String?;
+      } catch (_) {}
       _token = clean;
       await _storage.write(key: _tokenKey, value: clean);
       await _discoverGists(clean);
@@ -66,6 +72,7 @@ class GistAtlasSyncService {
 
   Future<void> disconnect() async {
     _token = null;
+    _githubLogin = null;
     _chronosGistId = null;
     _atlasGistId = null;
     try {
@@ -135,7 +142,7 @@ class GistAtlasSyncService {
           Uri.parse('$_api/gists'),
           headers: _headers(_token!),
           body: jsonEncode({
-            'description': 'Chronos · sincronizzazione multi-dispositivo',
+            'description': 'Chronos v2 · sincronizzazione multi-dispositivo',
             'public': false,
             'files': {
               _chronosFile: {'content': encoded},
@@ -165,10 +172,6 @@ class GistAtlasSyncService {
     }
   }
 
-  /// Legge `lorewatch-sync.json` dal Gist privato di `tiasimo/Atlas`.
-  /// Formato ufficiale di Atlas:
-  /// `{"format": "lorewatch-sync", "v": 1, "gz": "<base64(gzip(json))>"}`
-  /// dove l'interno è `Map<kind, Map<key, [timestampMs, dataMapOrNull]>>`.
   Future<List<AtlasMediaLog>> fetchAtlasLogs() async {
     if (!isConnected) return const [];
     try {
@@ -193,7 +196,6 @@ class GistAtlasSyncService {
           : decoded;
       final out = <AtlasMediaLog>[];
 
-      // Estrae (timestampMs, dataMap) sia dal formato Atlas [time, data] sia {t, d}
       (int, Map<String, dynamic>)? unpackRow(dynamic row) {
         if (row is List && row.length >= 2 && row[1] is Map) {
           final ts = (row[0] as num?)?.toInt() ?? DateTime.now().millisecondsSinceEpoch;
@@ -209,7 +211,6 @@ class GistAtlasSyncService {
         return null;
       }
 
-      // 1. Film, Serie TV, Anime (`progress`)
       final progress = kinds['progress'];
       if (progress is Map) {
         for (final entry in progress.entries) {
@@ -218,7 +219,6 @@ class GistAtlasSyncService {
           final (rowTs, data) = unpacked;
           final media = data['media'] as Map?;
           if (media == null) continue;
-
           final title = (media['title'] ?? 'Titolo Atlas').toString();
           final isTv = media['tv'] == true;
           final isAnime = media['anime'] == true;
@@ -227,7 +227,6 @@ class GistAtlasSyncService {
           final epName = data['n'] as String?;
           final durMs = (data['d'] as num?)?.toInt() ?? 1440000;
           final updMs = (data['u'] as num?)?.toInt() ?? rowTs;
-
           final type = isAnime ? 'Anime' : (isTv ? 'Serie' : 'Film');
           final sub = isTv && s != null && e != null
               ? 'S${s.toInt()} · Ep. ${e.toInt()}${epName != null && epName.isNotEmpty ? ' — $epName' : ''}'
@@ -241,12 +240,11 @@ class GistAtlasSyncService {
             isRead: false,
             timestampMs: updMs,
             durationMins: (durMs / 60000).round().clamp(1, 360),
-            accentHex: isAnime ? 0xFF8C7CFF : (isTv ? 0xFF38BDF8 : 0xFFFFC23A),
+            accentHex: isAnime ? 0xFFBFC2FF : (isTv ? 0xFF7C83FF : 0xFFEEC063),
           ));
         }
       }
 
-      // 2. Manga / Fumetti (`manga_read` in Atlas, fallback `manga.history`)
       final mangaHist = kinds['manga_read'] ?? kinds['manga.history'] ?? kinds['manga_history'];
       if (mangaHist is Map) {
         for (final entry in mangaHist.entries) {
@@ -270,7 +268,7 @@ class GistAtlasSyncService {
             timestampMs: ts,
             durationMins: (page * 0.6).round().clamp(5, 90),
             pages: page.clamp(1, 300),
-            accentHex: 0xFF2DD4BF,
+            accentHex: 0xFF3CDDC7,
           ));
         }
       }
@@ -283,56 +281,20 @@ class GistAtlasSyncService {
     }
   }
 
-  /// Importa eventi da un calendario esterno .ics (Google Calendar, Samsung, Università).
-  Future<List<ChronosEvent>> fetchIcsEvents(ExternalCalendar cal) async {
+  Future<List<ChronosItem>> fetchIcsEvents(ExternalCalendar cal) async {
     if (cal.icsUrl.trim().isEmpty) return const [];
     try {
-      final res = await http.get(Uri.parse(cal.icsUrl.trim()));
+      final res = await http
+          .get(Uri.parse(cal.icsUrl.trim()))
+          .timeout(const Duration(seconds: 15));
       if (res.statusCode != 200) return const [];
-      final lines = res.body.split(RegExp(r'\r?\n'));
-      final events = <ChronosEvent>[];
-      String? summary;
-      String? dtStart;
-      String? desc;
-      var inEvent = false;
-      for (final raw in lines) {
-        final line = raw.trim();
-        if (line == 'BEGIN:VEVENT') {
-          inEvent = true;
-          summary = null;
-          dtStart = null;
-          desc = null;
-        } else if (line == 'END:VEVENT' && inEvent) {
-          inEvent = false;
-          if (summary != null && dtStart != null && dtStart.length >= 8) {
-            final iso =
-                '${dtStart.substring(0, 4)}-${dtStart.substring(4, 6)}-${dtStart.substring(6, 8)}';
-            String? hhmm;
-            if (dtStart.contains('T') && dtStart.length >= 13) {
-              final t = dtStart.split('T')[1];
-              if (t.length >= 4) hhmm = '${t.substring(0, 2)}:${t.substring(2, 4)}';
-            }
-            events.add(ChronosEvent(
-              id: 'ics_${cal.id}_${iso}_${summary.hashCode}',
-              title: summary,
-              subtitle: cal.name,
-              dateIso: iso,
-              time: hhmm,
-              notes: desc ?? '',
-              sourceModule: 'agenda',
-              colorHex: cal.colorHex,
-            ));
-          }
-        } else if (inEvent) {
-          if (line.startsWith('SUMMARY:')) summary = line.substring(8);
-          if (line.startsWith('DESCRIPTION:')) desc = line.substring(12);
-          if (line.startsWith('DTSTART')) {
-            final idx = line.indexOf(':');
-            if (idx != -1) dtStart = line.substring(idx + 1);
-          }
-        }
-      }
-      return events;
+      final now = DateTime.now();
+      return parseIcsWithRrule(
+        res.body,
+        cal,
+        windowStart: now.subtract(const Duration(days: 30)),
+        windowEnd: now.add(const Duration(days: 120)),
+      );
     } catch (_) {
       return const [];
     }

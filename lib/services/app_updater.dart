@@ -38,7 +38,7 @@ class AppUpdateInfo {
 /// e lancia direttamente l'installer nativo Android tramite FileProvider.
 class AppUpdaterService extends ChangeNotifier {
   static const String currentVersion =
-      String.fromEnvironment('CHRONOS_VERSION', defaultValue: '1.0.0');
+      String.fromEnvironment('CHRONOS_VERSION', defaultValue: '2.0.0');
   static const int currentBuild =
       int.fromEnvironment('CHRONOS_BUILD', defaultValue: 1);
 
@@ -46,7 +46,7 @@ class AppUpdaterService extends ChangeNotifier {
       'https://github.com/tiasimo/Chronos/releases/latest/download/latest.json';
   static const _githubLatestApi =
       'https://api.github.com/repos/tiasimo/Chronos/releases/latest';
-  static const _channel = MethodChannel('com.tiasimo.chronos/updater');
+  static const _channel = MethodChannel('com.tiasimo.chronos/native');
 
   bool checking = false;
   bool downloading = false;
@@ -170,8 +170,9 @@ class AppUpdaterService extends ChangeNotifier {
       if (res.statusCode != 200) return null;
       final j = jsonDecode(res.body) as Map<String, dynamic>;
       final tag = (j['tag_name'] ?? '').toString();
-      final m = RegExp(r'b(\d+)$').firstMatch(tag);
+      final m = RegExp(r'(?:v\d+\.\d+\.|b)(\d+)$').firstMatch(tag);
       final build = int.tryParse(m?.group(1) ?? '') ?? 0;
+      final cleanVer = tag.startsWith('v') ? tag.substring(1) : '2.0.$build';
       final assets = ((j['assets'] as List?) ?? const []).cast<Map<String, dynamic>>();
       Map<String, dynamic>? asset;
       for (final a in assets) {
@@ -187,7 +188,7 @@ class AppUpdaterService extends ChangeNotifier {
           );
       if (asset == null) return null;
       return AppUpdateInfo(
-        version: '1.0.$build',
+        version: cleanVer.isNotEmpty ? cleanVer : '2.0.$build',
         build: build,
         date: ((j['published_at'] ?? '').toString()).split('T').first,
         notes: (j['body'] ?? 'Nuova build di Chronos').toString(),

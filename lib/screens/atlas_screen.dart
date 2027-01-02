@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../core/theme.dart';
+import '../models/chronos_models.dart';
 import '../services/chronos_store.dart';
+import '../widgets/diorama_sliver.dart';
 import '../widgets/glass_card.dart';
 
 class AtlasScreen extends StatefulWidget {
@@ -14,251 +16,249 @@ class AtlasScreen extends StatefulWidget {
 }
 
 class _AtlasScreenState extends State<AtlasScreen> {
-  bool _onlyToday = true;
+  String _range = 'week'; // 'today' | 'week' | 'all'
 
-  String _fmtDuration(int mins) {
+  List<AtlasMediaLog> _filteredLogs(ChronosStore s) {
+    final now = DateTime.now();
+    final todayStart = DateTime(now.year, now.month, now.day);
+    final weekStart = todayStart.subtract(const Duration(days: 6));
+    return s.atlasLogs.where((log) {
+      if (_range == 'all') return true;
+      final dt = log.dateTime;
+      if (_range == 'today') return !dt.isBefore(todayStart);
+      return !dt.isBefore(weekStart);
+    }).toList();
+  }
+
+  String _formatMins(int mins) {
     final h = mins ~/ 60;
     final m = mins % 60;
-    if (h == 0) return '${m}m';
+    if (h == 0) return '$m min';
     return '${h}h ${m}m';
   }
 
   @override
   Widget build(BuildContext context) {
-    final store = widget.store;
-    final logs = _onlyToday
-        ? store.atlasLogs.where((a) => ChronosStore.isoOf(a.dateTime) == store.todayIso).toList()
-        : store.atlasLogs;
+    final s = widget.store;
+    final logs = _filteredLogs(s);
+    final watched = logs.where((l) => !l.isRead).toList();
+    final read = logs.where((l) => l.isRead).toList();
+    final watchMins = watched.fold<int>(0, (a, b) => a + b.durationMins);
+    final readMins = read.fold<int>(0, (a, b) => a + b.durationMins);
+    final isTablet = MediaQuery.sizeOf(context).width >= 840;
 
-    final watchMins = logs.where((a) => !a.isRead).fold<int>(0, (s, a) => s + a.durationMins);
-    final readMins = logs.where((a) => a.isRead).fold<int>(0, (s, a) => s + a.durationMins);
-    final readPages = logs.where((a) => a.isRead).fold<int>(0, (s, a) => s + a.pages);
-
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(18, 16, 18, 110),
-      children: [
-        ChronosSectionHeader(
-          kicker: 'tiasimo/Atlas · Pirati dei Caraibi',
-          title: 'Visti & Letti del Giorno',
-          subtitle: 'Diario automatico sincronizzato con lorewatch-sync.json',
-          accent: ChronosColors.star,
-          trailing: FilledButton.icon(
-            style: FilledButton.styleFrom(
-              backgroundColor: ChronosColors.star,
-              foregroundColor: Colors.black,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    return CustomScrollView(
+      physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+      slivers: [
+        DioramaSliverAppBar(
+          section: 'atlas', // Solo sfondo Pirati dei Caraibi!
+          title: 'Atlas',
+          subtitle: s.gistSync.isConnected
+              ? 'Sincronizzato con tiasimo/Atlas · ${logs.length} titoli'
+              : 'Collega il token GitHub Gist nel Profilo per sincronizzare Atlas',
+          unifiedTheme: s.unifiedTheme,
+          particlesEnabled: s.subWidgets['livingParticles'] != false,
+          hotspotLabel: '${watched.length} visti · ${read.length} letti',
+          bottomChips: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                ChronosPill(
+                  label: s.syncing ? 'Sincronizzo...' : 'Sync Atlas',
+                  icon: Icons.sync_rounded,
+                  color: ChronosColors.gold,
+                  filled: true,
+                  onTap: s.syncing ? null : () => s.syncAll(),
+                ),
+                const SizedBox(width: 8),
+                ChronosPill(
+                  label: 'Oggi',
+                  color: ChronosColors.gold,
+                  filled: _range == 'today',
+                  onTap: () => setState(() => _range = 'today'),
+                ),
+                const SizedBox(width: 6),
+                ChronosPill(
+                  label: 'Settimana',
+                  color: ChronosColors.gold,
+                  filled: _range == 'week',
+                  onTap: () => setState(() => _range = 'week'),
+                ),
+                const SizedBox(width: 6),
+                ChronosPill(
+                  label: 'Tutti',
+                  color: ChronosColors.gold,
+                  filled: _range == 'all',
+                  onTap: () => setState(() => _range = 'all'),
+                ),
+              ],
             ),
-            onPressed: store.syncing ? null : () => store.syncAll(),
-            icon: store.syncing
-                ? const SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black),
-                  )
-                : const Icon(Icons.sync_rounded, size: 17),
-            label: const Text('Sync Atlas'),
           ),
         ),
-        const SizedBox(height: 14),
-
-        // KPI Grandi: Visione Totale + Lettura Totale
-        Row(
-          children: [
-            Expanded(
-              child: ChronosGlass(
-                borderColor: ChronosColors.accent.withValues(alpha: 0.40),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Row(
-                      children: [
-                        Icon(Icons.play_circle_outline_rounded, color: ChronosColors.accent, size: 18),
-                        SizedBox(width: 6),
-                        Text('VISIONE TOTALE', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: ChronosColors.accent, letterSpacing: 1.0)),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      _fmtDuration(watchMins),
-                      style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900),
-                    ),
-                    Text(
-                      '${logs.where((a) => !a.isRead).length} titoli visti',
-                      style: const TextStyle(fontSize: 12, color: ChronosColors.textDim),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: ChronosGlass(
-                borderColor: ChronosColors.cyan.withValues(alpha: 0.40),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Row(
-                      children: [
-                        Icon(Icons.auto_stories_rounded, color: ChronosColors.cyan, size: 18),
-                        SizedBox(width: 6),
-                        Text('LETTURA TOTALE', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: ChronosColors.cyan, letterSpacing: 1.0)),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      _fmtDuration(readMins),
-                      style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900),
-                    ),
-                    Text(
-                      '$readPages pagine lette',
-                      style: const TextStyle(fontSize: 12, color: ChronosColors.textDim),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 14),
-
-        // Striscia visiva 24 ore (quando durante la giornata ha visto/letto)
-        ChronosGlass(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(isTablet ? 24 : 16, 8, isTablet ? 24 : 16, 108),
+          sliver: SliverList(
+            delegate: SliverChildListDelegate([
+              // KPI Visione Totale + Lettura Totale
               Row(
                 children: [
-                  const Text(
-                    'LINEA TEMPORALE 24 ORE',
-                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: ChronosColors.star, letterSpacing: 1.0),
-                  ),
-                  const Spacer(),
-                  SegmentedButton<bool>(
-                    segments: const [
-                      ButtonSegment(value: true, label: Text('Oggi')),
-                      ButtonSegment(value: false, label: Text('Tutti')),
-                    ],
-                    selected: {_onlyToday},
-                    onSelectionChanged: (s) => setState(() => _onlyToday = s.first),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              SizedBox(
-                height: 28,
-                child: Row(
-                  children: List.generate(24, (hour) {
-                    final match = logs.where((a) => a.dateTime.hour == hour).toList();
-                    final active = match.isNotEmpty;
-                    final col = active ? match.first.accent : Colors.white.withValues(alpha: 0.08);
-                    return Expanded(
-                      child: Container(
-                        margin: const EdgeInsets.symmetric(horizontal: 1.2),
-                        decoration: BoxDecoration(
-                          color: active ? col : col,
-                          borderRadius: BorderRadius.circular(4),
-                        ),
+                  Expanded(
+                    child: BentoCard(
+                      accent: ChronosColors.primary,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(Icons.movie_filter_rounded, size: 17, color: ChronosColors.primaryLight),
+                              const SizedBox(width: 6),
+                              Text('Visione Totale', style: ChronosText.sans(12, color: ChronosColors.textMuted)),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Text(_formatMins(watchMins), style: ChronosText.mono(22, color: ChronosColors.text)),
+                          const SizedBox(height: 2),
+                          Text('${watched.length} episodi / film', style: ChronosText.sans(12, color: ChronosColors.primaryLight)),
+                        ],
                       ),
-                    );
-                  }),
-                ),
-              ),
-              const SizedBox(height: 6),
-              const Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text('00:00', style: TextStyle(fontSize: 10, color: ChronosColors.textFaint)),
-                  Text('06:00', style: TextStyle(fontSize: 10, color: ChronosColors.textFaint)),
-                  Text('12:00', style: TextStyle(fontSize: 10, color: ChronosColors.textFaint)),
-                  Text('18:00', style: TextStyle(fontSize: 10, color: ChronosColors.textFaint)),
-                  Text('23:59', style: TextStyle(fontSize: 10, color: ChronosColors.textFaint)),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: BentoCard(
+                      accent: ChronosColors.gold,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(Icons.auto_stories_rounded, size: 17, color: ChronosColors.gold),
+                              const SizedBox(width: 6),
+                              Text('Lettura Totale', style: ChronosText.sans(12, color: ChronosColors.textMuted)),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Text(_formatMins(readMins), style: ChronosText.mono(22, color: ChronosColors.text)),
+                          const SizedBox(height: 2),
+                          Text('${read.length} capitoli / manga', style: ChronosText.sans(12, color: ChronosColors.gold)),
+                        ],
+                      ),
+                    ),
+                  ),
                 ],
               ),
-            ],
+              const SizedBox(height: 16),
+
+              if (logs.isEmpty)
+                EmptyStateCard(
+                  icon: Icons.explore_outlined,
+                  title: 'Nessun log Atlas in questo periodo',
+                  subtitle: s.gistSync.isConnected
+                      ? 'Prova a cambiare filtro in "Settimana" o "Tutti", oppure premi Sync Atlas.'
+                      : 'Inserisci il tuo GitHub Token (scope gist) nel Profilo per importare automaticamente ciò che guardi e leggi su Atlas.',
+                  accent: ChronosColors.gold,
+                  actionLabel: s.gistSync.isConnected ? 'Sync Atlas ora' : null,
+                  onAction: s.gistSync.isConnected ? () => s.syncAll() : null,
+                )
+              else if (isTablet)
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(child: _mediaColumn('Visti', Icons.play_circle_outline_rounded, ChronosColors.primaryLight, watched)),
+                    const SizedBox(width: 16),
+                    Expanded(child: _mediaColumn('Letti', Icons.menu_book_rounded, ChronosColors.gold, read)),
+                  ],
+                )
+              else ...[
+                _mediaColumn('Visti', Icons.play_circle_outline_rounded, ChronosColors.primaryLight, watched),
+                const SizedBox(height: 14),
+                _mediaColumn('Letti', Icons.menu_book_rounded, ChronosColors.gold, read),
+              ],
+            ]),
           ),
         ),
-        const SizedBox(height: 14),
+      ],
+    );
+  }
 
-        if (logs.isEmpty)
-          const ChronosGlass(
-            child: Padding(
-              padding: EdgeInsets.symmetric(vertical: 20),
-              child: Center(
-                child: Text(
-                  'Nessun elemento in questo intervallo. Collega il token GitHub nel Profilo per sincronizzare Atlas.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: ChronosColors.textDim),
-                ),
-              ),
-            ),
-          )
-        else
-          ...logs.map((item) => Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: ChronosGlass(
-                  borderColor: item.accent.withValues(alpha: 0.40),
-                  padding: const EdgeInsets.all(16),
+  Widget _mediaColumn(
+    String title,
+    IconData icon,
+    Color accent,
+    List<AtlasMediaLog> list,
+  ) {
+    return BentoCard(
+      accent: accent,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 18, color: accent),
+              const SizedBox(width: 8),
+              Text(title, style: ChronosText.serif(18)),
+              const Spacer(),
+              ChronosPill(label: '${list.length}', color: accent),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (list.isEmpty)
+            Text('Nessun elemento in questo periodo.',
+                style: ChronosText.sans(12.5, color: ChronosColors.textMuted))
+          else
+            for (final log in list)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 9),
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: ChronosColors.surfaceHigh,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: log.accent.withValues(alpha: 0.25)),
+                  ),
                   child: Row(
                     children: [
                       Container(
-                        width: 54,
-                        height: 66,
+                        width: 4,
+                        height: 36,
                         decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: [
-                              item.accent.withValues(alpha: 0.45),
-                              item.accent.withValues(alpha: 0.14),
-                            ],
-                          ),
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: item.accent.withValues(alpha: 0.55)),
-                        ),
-                        child: Icon(
-                          item.isRead ? Icons.menu_book_rounded : Icons.movie_filter_rounded,
-                          color: item.accent,
-                          size: 26,
+                          color: log.accent,
+                          borderRadius: BorderRadius.circular(99),
                         ),
                       ),
-                      const SizedBox(width: 14),
+                      const SizedBox(width: 11),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Row(
-                              children: [
-                                ChronosPill(label: item.type, color: item.accent, filled: true),
-                                const SizedBox(width: 8),
-                                Text(
-                                  DateFormat('dd/MM · HH:mm').format(item.dateTime),
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    color: ChronosColors.star,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              item.title,
-                              style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800),
-                            ),
+                            Text(log.title, style: ChronosText.sans(14, weight: FontWeight.w700)),
                             const SizedBox(height: 2),
                             Text(
-                              '${item.subtitle} · ${_fmtDuration(item.durationMins)}',
-                              style: const TextStyle(fontSize: 12.5, color: ChronosColors.textDim),
+                              '${log.type} · ${log.subtitle}',
+                              style: ChronosText.sans(12, color: ChronosColors.textSecondary),
                             ),
                           ],
                         ),
                       ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(
+                            DateFormat('dd/MM HH:mm').format(log.dateTime),
+                            style: ChronosText.mono(11, color: accent),
+                          ),
+                          Text(
+                            '${log.durationMins} min',
+                            style: ChronosText.mono(11, color: ChronosColors.textMuted),
+                          ),
+                        ],
+                      ),
                     ],
                   ),
                 ),
-              )),
-      ],
+              ),
+        ],
+      ),
     );
   }
 }

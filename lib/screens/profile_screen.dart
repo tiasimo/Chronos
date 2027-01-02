@@ -3,20 +3,12 @@ import 'package:flutter/material.dart';
 import '../core/theme.dart';
 import '../models/chronos_models.dart';
 import '../services/chronos_store.dart';
+import '../widgets/diorama_sliver.dart';
 import '../widgets/glass_card.dart';
-import '../widgets/update_dialog.dart';
-
-const _calColors = <int>[
-  0xFF8C7CFF,
-  0xFF38BDF8,
-  0xFFFFC23A,
-  0xFF34D399,
-  0xFFFB7185,
-  0xFFE2C08D,
-];
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key, required this.store, required this.onClose});
+
   final ChronosStore store;
   final VoidCallback onClose;
 
@@ -25,25 +17,15 @@ class ProfileScreen extends StatefulWidget {
 }
 
 class _ProfileScreenState extends State<ProfileScreen> {
-  int _tab = 0; // 0=Connessioni & Sync, 1=Moduli & Aspetto, 2=Dati Profilo
-
-  // GitHub Token
-  final _tokenCtrl = TextEditingController();
-  String? _tokenFeedback;
-
-  // Nuovo Calendario Esterno
-  final _newCalNameCtrl = TextEditingController();
-  final _newCalUrlCtrl = TextEditingController();
-  int _newCalColor = _calColors.first;
-
-  // Profilo dati
+  String _tab = 'connections'; // connections | modules | profile
+  final TextEditingController _tokenCtrl = TextEditingController();
   late final TextEditingController _nameCtrl;
   late final TextEditingController _titleCtrl;
   late final TextEditingController _uniCtrl;
-  late final TextEditingController _workCtrl;
-  late final TextEditingController _stepsGoalCtrl;
-  late final TextEditingController _waterGoalCtrl;
-  late final TextEditingController _proteinGoalCtrl;
+  late final TextEditingController _roleCtrl;
+  late final TextEditingController _waterCtrl;
+  late final TextEditingController _stepsCtrl;
+  late final TextEditingController _budgetCtrl;
 
   @override
   void initState() {
@@ -52,600 +34,672 @@ class _ProfileScreenState extends State<ProfileScreen> {
     _nameCtrl = TextEditingController(text: s.userName);
     _titleCtrl = TextEditingController(text: s.playerTitle);
     _uniCtrl = TextEditingController(text: s.university);
-    _workCtrl = TextEditingController(text: s.workRole);
-    _stepsGoalCtrl = TextEditingController(text: '${s.stepsGoal}');
-    _waterGoalCtrl = TextEditingController(text: '${s.waterGoal}');
-    _proteinGoalCtrl = TextEditingController(text: '${s.proteinGoal}');
+    _roleCtrl = TextEditingController(text: s.workRole);
+    _waterCtrl = TextEditingController(text: '${s.waterGoal}');
+    _stepsCtrl = TextEditingController(text: '${s.stepsGoal}');
+    _budgetCtrl = TextEditingController(text: s.dailyAllowanceBase.toStringAsFixed(0));
   }
 
   @override
   void dispose() {
     _tokenCtrl.dispose();
-    _newCalNameCtrl.dispose();
-    _newCalUrlCtrl.dispose();
     _nameCtrl.dispose();
     _titleCtrl.dispose();
     _uniCtrl.dispose();
-    _workCtrl.dispose();
-    _stepsGoalCtrl.dispose();
-    _waterGoalCtrl.dispose();
-    _proteinGoalCtrl.dispose();
+    _roleCtrl.dispose();
+    _waterCtrl.dispose();
+    _stepsCtrl.dispose();
+    _budgetCtrl.dispose();
     super.dispose();
-  }
-
-  void _addCalendar() {
-    final name = _newCalNameCtrl.text.trim();
-    if (name.isEmpty) return;
-    widget.store.externalCalendars.add(
-      ExternalCalendar(
-        id: 'cal_${DateTime.now().millisecondsSinceEpoch}',
-        name: name,
-        source: _newCalUrlCtrl.text.trim().isNotEmpty ? 'URL .ics' : 'Personalizzato',
-        colorHex: _newCalColor,
-        icsUrl: _newCalUrlCtrl.text.trim(),
-        enabled: true,
-      ),
-    );
-    _newCalNameCtrl.clear();
-    _newCalUrlCtrl.clear();
-    widget.store.persist();
-  }
-
-  Future<void> _renameCalendarDialog(ExternalCalendar cal) async {
-    final ctrl = TextEditingController(text: cal.name);
-    final urlCtrl = TextEditingController(text: cal.icsUrl);
-    await showDialog<void>(
-      context: context,
-      builder: (_) => AlertDialog(
-        backgroundColor: ChronosColors.surface,
-        title: const Text('Modifica Calendario'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(controller: ctrl, decoration: const InputDecoration(labelText: 'Nome calendario')),
-            const SizedBox(height: 10),
-            TextField(controller: urlCtrl, decoration: const InputDecoration(labelText: 'URL .ics (opzionale)')),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Annulla')),
-          FilledButton(
-            onPressed: () {
-              if (ctrl.text.trim().isNotEmpty) cal.name = ctrl.text.trim();
-              cal.icsUrl = urlCtrl.text.trim();
-              widget.store.persist();
-              Navigator.pop(context);
-            },
-            child: const Text('Salva'),
-          ),
-        ],
-      ),
-    );
-    ctrl.dispose();
-    urlCtrl.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final store = widget.store;
+    final s = widget.store;
+    final isTablet = MediaQuery.sizeOf(context).width >= 840;
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(18, 16, 18, 110),
-      children: [
-        ChronosSectionHeader(
-          kicker: 'Santuario Personale · Ossidiana & Oro',
-          title: 'Profilo & Impostazioni',
-          subtitle: '${store.userName} · ${store.workRole} · ${store.university}',
-          accent: ChronosColors.champagne,
-          trailing: OutlinedButton.icon(
-            style: OutlinedButton.styleFrom(
-              foregroundColor: ChronosColors.champagne,
-              side: BorderSide(color: ChronosColors.champagne.withValues(alpha: 0.45)),
+    return CustomScrollView(
+      physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+      slivers: [
+        DioramaSliverAppBar(
+          section: 'profile',
+          title: s.userName.isEmpty ? 'Profilo & Impostazioni' : s.userName,
+          subtitle: 'Connessioni, Moduli, Watch Ultra 2 e Aggiornamenti',
+          unifiedTheme: s.unifiedTheme,
+          particlesEnabled: s.subWidgets['livingParticles'] != false,
+          hotspotLabel: 'LVL ${s.playerLevel}',
+          actions: [
+            ChronosPill(
+              label: 'Indietro',
+              icon: Icons.arrow_back_rounded,
+              color: ChronosColors.textSecondary,
+              onTap: widget.onClose,
             ),
-            onPressed: widget.onClose,
-            icon: const Icon(Icons.close_rounded, size: 17),
-            label: const Text('Chiudi'),
-          ),
-        ),
-        const SizedBox(height: 14),
-
-        SegmentedButton<int>(
-          segments: const [
-            ButtonSegment(value: 0, label: Text('Connessioni')),
-            ButtonSegment(value: 1, label: Text('Moduli & Watch')),
-            ButtonSegment(value: 2, label: Text('Dati Profilo')),
           ],
-          selected: {_tab},
-          onSelectionChanged: (s) => setState(() => _tab = s.first),
-        ),
-        const SizedBox(height: 14),
-
-        if (_tab == 0) ...[
-          // 1. Connessione GitHub Gist (Sync S26 Ultra <-> Tab S10 Ultra + tiasimo/Atlas)
-          ChronosGlass(
-            borderColor: ChronosColors.champagne.withValues(alpha: 0.40),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Icon(Icons.cloud_sync_rounded, color: ChronosColors.champagne, size: 22),
-                    const SizedBox(width: 10),
-                    const Expanded(
-                      child: Text('Sync Dispositivi & tiasimo/Atlas', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-                    ),
-                    ChronosPill(
-                      label: store.gistSync.isConnected ? 'Connesso' : 'Locale',
-                      color: store.gistSync.isConnected ? ChronosColors.emerald : ChronosColors.textDim,
-                      filled: store.gistSync.isConnected,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  store.lastSyncMessage,
-                  style: const TextStyle(fontSize: 12, color: ChronosColors.textDim),
-                ),
-                const SizedBox(height: 12),
-                if (!store.gistSync.isConnected) ...[
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    margin: const EdgeInsets.only(bottom: 10),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.28),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: ChronosColors.champagne.withValues(alpha: 0.25)),
-                    ),
-                    child: const Text(
-                      'Inserisci il tuo GitHub Personal Access Token (classic, inizia con ghp_...) con permesso "gist" — lo stesso token usato su Atlas (lorewatch-sync.json).',
-                      style: TextStyle(fontSize: 12, color: ChronosColors.textDim, height: 1.35),
-                    ),
-                  ),
-                  TextField(
-                    controller: _tokenCtrl,
-                    obscureText: true,
-                    decoration: const InputDecoration(
-                      labelText: 'GitHub Personal Access Token (scope: gist)',
-                      hintText: 'ghp_... (lo stesso token usato su Atlas)',
-                    ),
-                  ),
-                  if (_tokenFeedback != null) ...[
-                    const SizedBox(height: 6),
-                    Text(_tokenFeedback!, style: const TextStyle(color: ChronosColors.rose, fontSize: 12)),
-                  ],
-                  const SizedBox(height: 10),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton.icon(
-                      style: FilledButton.styleFrom(backgroundColor: ChronosColors.champagne, foregroundColor: Colors.black),
-                      onPressed: () async {
-                        final err = await store.connectGitHubToken(_tokenCtrl.text);
-                        setState(() => _tokenFeedback = err);
-                        if (err == null) _tokenCtrl.clear();
-                      },
-                      icon: const Icon(Icons.link_rounded),
-                      label: const Text('Collega GitHub Gist & Atlas'),
-                    ),
-                  ),
-                ] else ...[
-                  Row(
-                    children: [
-                      Expanded(
-                        child: FilledButton.icon(
-                          style: FilledButton.styleFrom(backgroundColor: ChronosColors.champagne, foregroundColor: Colors.black),
-                          onPressed: store.syncing ? null : () => store.syncAll(),
-                          icon: const Icon(Icons.sync_rounded, size: 18),
-                          label: const Text('Sincronizza ora'),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      OutlinedButton(
-                        style: OutlinedButton.styleFrom(foregroundColor: ChronosColors.rose),
-                        onPressed: () async {
-                          await store.gistSync.disconnect();
-                          store.persist();
-                        },
-                        child: const Text('Disconnetti'),
-                      ),
-                    ],
-                  ),
-                ],
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-
-          // 2. Android Health Connect (Galaxy Watch Ultra)
-          ChronosGlass(
-            borderColor: ChronosColors.emerald.withValues(alpha: 0.35),
+          bottomChips: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
             child: Row(
               children: [
-                const Icon(Icons.watch_rounded, color: ChronosColors.emerald, size: 26),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text('Android Health Connect', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800)),
-                      Text(
-                        store.healthConnectEnabled
-                            ? 'Samsung Galaxy Watch Ultra collegato'
-                            : 'Autorizza lettura passi, battito, SpO2, HRV, sonno e BIA',
-                        style: const TextStyle(fontSize: 12, color: ChronosColors.textDim),
-                      ),
-                    ],
-                  ),
+                ChronosPill(
+                  label: 'Connessioni & Sync',
+                  color: ChronosColors.primaryLight,
+                  filled: _tab == 'connections',
+                  onTap: () => setState(() => _tab = 'connections'),
                 ),
-                FilledButton(
-                  style: FilledButton.styleFrom(backgroundColor: ChronosColors.emerald, foregroundColor: Colors.black),
-                  onPressed: () async {
-                    final ok = await store.syncWatchUltra();
-                    if (!context.mounted) return;
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(ok ? 'Watch Ultra connesso!' : 'Permessi Health Connect non concessi.')),
-                    );
-                  },
-                  child: Text(store.healthConnectEnabled ? 'Sync' : 'Collega'),
+                const SizedBox(width: 8),
+                ChronosPill(
+                  label: 'Moduli & Watch',
+                  color: ChronosColors.teal,
+                  filled: _tab == 'modules',
+                  onTap: () => setState(() => _tab = 'modules'),
+                ),
+                const SizedBox(width: 8),
+                ChronosPill(
+                  label: 'Dati Profilo',
+                  color: ChronosColors.gold,
+                  filled: _tab == 'profile',
+                  onTap: () => setState(() => _tab = 'profile'),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 14),
+        ),
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(isTablet ? 24 : 16, 8, isTablet ? 24 : 16, 108),
+          sliver: SliverList(
+            delegate: SliverChildListDelegate([
+              if (_tab == 'connections') _buildConnectionsTab(context, s),
+              if (_tab == 'modules') _buildModulesTab(s),
+              if (_tab == 'profile') _buildProfileTab(context, s),
+            ]),
+          ),
+        ),
+      ],
+    );
+  }
 
-          // 2.5 Aggiornamenti Automatici App (GitHub Releases)
-          AnimatedBuilder(
-            animation: store.updater,
-            builder: (context, _) {
-              final u = store.updater;
-              final upd = u.availableUpdate;
-              return ChronosGlass(
-                borderColor: (upd != null ? ChronosColors.emerald : ChronosColors.sky)
-                    .withValues(alpha: 0.42),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.system_update_rounded,
-                          color: upd != null ? ChronosColors.emerald : ChronosColors.sky,
-                          size: 24,
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text('Aggiornamenti Chronos', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800)),
-                              Text(
-                                'Versione installata: ${u.currentLabel}',
-                                style: const TextStyle(fontSize: 12, color: ChronosColors.textDim),
-                              ),
-                            ],
-                          ),
-                        ),
-                        if (upd != null)
-                          FilledButton.icon(
-                            style: FilledButton.styleFrom(
-                              backgroundColor: ChronosColors.emerald,
-                              foregroundColor: Colors.black,
-                            ),
-                            onPressed: () => showUpdateDialog(context, u, upd),
-                            icon: const Icon(Icons.download_rounded, size: 17),
-                            label: Text('v${upd.version}'),
-                          )
-                        else
-                          OutlinedButton.icon(
-                            onPressed: u.checking
-                                ? null
-                                : () async {
-                                    final found = await u.checkForUpdates();
-                                    if (!context.mounted) return;
-                                    if (found != null) {
-                                      showUpdateDialog(context, u, found);
-                                    }
-                                  },
-                            icon: u.checking
-                                ? const SizedBox(
-                                    width: 14,
-                                    height: 14,
-                                    child: CircularProgressIndicator(strokeWidth: 2),
-                                  )
-                                : const Icon(Icons.refresh_rounded, size: 17),
-                            label: const Text('Controlla'),
-                          ),
-                      ],
+  Widget _buildConnectionsTab(BuildContext context, ChronosStore s) {
+    return Column(
+      children: [
+        // 1. GitHub Gist Cloud Sync & tiasimo/Atlas
+        BentoCard(
+          accent: ChronosColors.gold,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.cloud_sync_rounded, color: ChronosColors.gold, size: 20),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'GitHub Gist & tiasimo/Atlas',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: ChronosText.serif(17),
                     ),
-                    if (u.statusMessage.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      Text(
-                        u.statusMessage,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: upd != null ? ChronosColors.emerald : ChronosColors.textDim,
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 4),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      dense: true,
-                      title: const Text('Controlla automaticamente all’avvio', style: TextStyle(fontSize: 13)),
-                      value: store.autoCheckUpdates,
-                      onChanged: (v) {
-                        store.autoCheckUpdates = v;
-                        store.persist();
-                      },
-                    ),
-                  ],
-                ),
-              );
-            },
-          ),
-          const SizedBox(height: 14),
-
-          // 3. Gestione Calendari Esterni (Aggiungi, Rinomina, Cambia Colore, Toggle, Elimina)
-          ChronosGlass(
-            borderColor: ChronosColors.accent.withValues(alpha: 0.35),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('CALENDARI COLLEGATI', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: ChronosColors.champagne, letterSpacing: 1.1)),
-                const SizedBox(height: 10),
-                ...store.externalCalendars.map((cal) => Container(
-                      margin: const EdgeInsets.only(bottom: 10),
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.28),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: cal.color.withValues(alpha: 0.38)),
-                      ),
-                      child: Column(
-                        children: [
-                          Row(
-                            children: [
-                              Container(
-                                width: 12,
-                                height: 12,
-                                decoration: BoxDecoration(color: cal.color, shape: BoxShape.circle),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(cal.name, style: const TextStyle(fontWeight: FontWeight.w700)),
-                                    Text(
-                                      cal.icsUrl.isNotEmpty ? '${cal.source} · .ics attivo' : cal.source,
-                                      style: const TextStyle(fontSize: 11, color: ChronosColors.textDim),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              IconButton(
-                                tooltip: 'Rinomina / Modifica URL',
-                                onPressed: () => _renameCalendarDialog(cal),
-                                icon: const Icon(Icons.edit_outlined, size: 18),
-                              ),
-                              Switch(
-                                value: cal.enabled,
-                                onChanged: (v) {
-                                  cal.enabled = v;
-                                  store.persist();
-                                },
-                              ),
-                            ],
-                          ),
-                          Row(
-                            children: [
-                              const Text('Colore: ', style: TextStyle(fontSize: 11.5, color: ChronosColors.textDim)),
-                              ..._calColors.map((hex) => GestureDetector(
-                                    onTap: () {
-                                      cal.colorHex = hex;
-                                      store.persist();
-                                    },
-                                    child: Container(
-                                      width: 20,
-                                      height: 20,
-                                      margin: const EdgeInsets.only(right: 6),
-                                      decoration: BoxDecoration(
-                                        color: Color(hex),
-                                        shape: BoxShape.circle,
-                                        border: cal.colorHex == hex
-                                            ? Border.all(color: Colors.white, width: 2.2)
-                                            : null,
-                                      ),
-                                    ),
-                                  )),
-                              const Spacer(),
-                              IconButton(
-                                tooltip: 'Elimina calendario',
-                                onPressed: () {
-                                  store.externalCalendars.removeWhere((c) => c.id == cal.id);
-                                  store.persist();
-                                },
-                                icon: const Icon(Icons.delete_outline_rounded, size: 18, color: ChronosColors.rose),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    )),
-                const Divider(height: 20, color: Colors.white12),
-                const Text('AGGIUNGI NUOVO CALENDARIO', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: ChronosColors.textDim)),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _newCalNameCtrl,
-                  decoration: const InputDecoration(hintText: 'Nome calendario (es. Esami, Allenamenti...)'),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _newCalUrlCtrl,
-                  decoration: const InputDecoration(hintText: 'URL .ics opzionale (Google / Samsung / Uni)'),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    ..._calColors.map((hex) => GestureDetector(
-                          onTap: () => setState(() => _newCalColor = hex),
-                          child: Container(
-                            width: 24,
-                            height: 24,
-                            margin: const EdgeInsets.only(right: 8),
-                            decoration: BoxDecoration(
-                              color: Color(hex),
-                              shape: BoxShape.circle,
-                              border: _newCalColor == hex
-                                  ? Border.all(color: Colors.white, width: 2.4)
-                                  : null,
-                            ),
-                          ),
-                        )),
-                    const Spacer(),
-                    FilledButton.icon(
-                      style: FilledButton.styleFrom(backgroundColor: ChronosColors.champagne, foregroundColor: Colors.black),
-                      onPressed: _addCalendar,
-                      icon: const Icon(Icons.add_rounded, size: 18),
-                      label: const Text('Aggiungi'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ] else if (_tab == 1) ...[
-          ChronosGlass(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Tema Unico (disattiva Mondi Dinamici)', style: TextStyle(fontWeight: FontWeight.w700)),
-                  subtitle: const Text('Se disattivo, ogni modulo ha il proprio mondo vivo dedicato'),
-                  value: store.unifiedTheme,
-                  onChanged: (v) {
-                    store.unifiedTheme = v;
-                    store.persist();
-                  },
-                ),
-                const Divider(color: Colors.white12),
-                const Text('MODULI VISIBILI', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: ChronosColors.champagne, letterSpacing: 1.1)),
-                for (final entry in const [
-                  ('calendar', 'Agenda Stagionale'),
-                  ('gym', 'Palestra (Solo Leveling)'),
-                  ('study', 'Studio (Biblioteca Arcana)'),
-                  ('atlas', 'Atlas (Pirati dei Caraibi)'),
-                  ('work', 'Lavoro PT (J.A.R.V.I.S.)'),
-                  ('health', 'Salute & Watch Ultra (Pandora)'),
-                  ('finances', 'Finanze (Pianeta del Tesoro)'),
-                ])
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(entry.$2),
-                    value: store.modules[entry.$1] != false,
-                    onChanged: (v) {
-                      store.modules[entry.$1] = v;
-                      store.persist();
-                    },
                   ),
-                const Divider(color: Colors.white12),
-                const Text('SENSORI WATCH ULTRA & WIDGET', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: ChronosColors.emerald, letterSpacing: 1.1)),
-                for (final entry in const [
-                  ('watchHeartRate', 'Grafico Battito Cardiaco (Giorno/Sett/Mese)'),
-                  ('watchBiaSpo2', 'Sensori Watch (Energy, SpO2, HRV, BIA, VO2)'),
-                  ('watchSteps', 'Passi Giornalieri Watch'),
-                  ('watchSleep', 'Sonno & Fasi REM'),
-                  ('nutritionMacros', 'Nutrizione & Macro'),
-                  ('livingParticles', 'Particelle & Sfondi Animati 60fps'),
-                ])
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(entry.$2),
-                    value: store.subWidgets[entry.$1] != false,
-                    onChanged: (v) {
-                      store.subWidgets[entry.$1] = v;
-                      store.persist();
-                    },
+                  const SizedBox(width: 8),
+                  ChronosPill(
+                    label: s.gistSync.isConnected ? 'Collegato' : 'Non collegato',
+                    color: s.gistSync.isConnected ? ChronosColors.teal : ChronosColors.textMuted,
+                    filled: s.gistSync.isConnected,
                   ),
-              ],
-            ),
-          ),
-        ] else ...[
-          ChronosGlass(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                TextField(controller: _nameCtrl, decoration: const InputDecoration(labelText: 'Nome')),
-                const SizedBox(height: 10),
-                TextField(controller: _titleCtrl, decoration: const InputDecoration(labelText: 'Titolo RPG')),
-                const SizedBox(height: 10),
-                TextField(controller: _uniCtrl, decoration: const InputDecoration(labelText: 'Università')),
-                const SizedBox(height: 10),
-                TextField(controller: _workCtrl, decoration: const InputDecoration(labelText: 'Lavoro')),
-                const SizedBox(height: 14),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _stepsGoalCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(labelText: 'Obiettivo Passi'),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: _waterGoalCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(labelText: 'Bicchieri Acqua'),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: _proteinGoalCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(labelText: 'Proteine (g)'),
-                      ),
-                    ),
-                  ],
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                s.lastSyncMessage,
+                style: ChronosText.sans(12.5, color: ChronosColors.textSecondary),
+              ),
+              const SizedBox(height: 12),
+              if (!s.gistSync.isConnected) ...[
+                TextField(
+                  controller: _tokenCtrl,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                    labelText: 'GitHub Personal Access Token (scope: gist)',
+                    hintText: 'ghp_...',
+                  ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 10),
                 SizedBox(
                   width: double.infinity,
                   child: FilledButton.icon(
-                    style: FilledButton.styleFrom(backgroundColor: ChronosColors.champagne, foregroundColor: Colors.black),
-                    onPressed: () {
-                      store.userName = _nameCtrl.text.trim().isEmpty ? 'Mattia' : _nameCtrl.text.trim();
-                      store.playerTitle = _titleCtrl.text.trim();
-                      store.university = _uniCtrl.text.trim();
-                      store.workRole = _workCtrl.text.trim();
-                      store.stepsGoal = int.tryParse(_stepsGoalCtrl.text) ?? store.stepsGoal;
-                      store.waterGoal = int.tryParse(_waterGoalCtrl.text) ?? store.waterGoal;
-                      store.proteinGoal = int.tryParse(_proteinGoalCtrl.text) ?? store.proteinGoal;
-                      store.persist();
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Dati profilo salvati!')),
-                      );
-                    },
-                    icon: const Icon(Icons.save_rounded),
-                    label: const Text('Salva Profilo'),
+                    onPressed: s.syncing
+                        ? null
+                        : () async {
+                            final err = await s.connectGitHubToken(_tokenCtrl.text);
+                            if (!context.mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  err ?? 'Collegato a GitHub Gist e Atlas (${s.gistSync.githubLogin})!',
+                                ),
+                              ),
+                            );
+                          },
+                    icon: const Icon(Icons.link_rounded, size: 18),
+                    label: const Text('Collega GitHub & Atlas'),
                   ),
+                ),
+              ] else
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: s.syncing ? null : () => s.syncAll(),
+                      icon: const Icon(Icons.sync_rounded, size: 17),
+                      label: Text(s.syncing ? 'Sincronizzo...' : 'Sincronizza ora'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        await s.gistSync.disconnect();
+                        s.lastSyncMessage = 'Disconnesso da GitHub Gist.';
+                        s.persist(syncCloud: false);
+                      },
+                      icon: const Icon(Icons.link_off_rounded, size: 17),
+                      label: const Text('Disconnetti'),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+
+        // 2. AC Milan Calendario & Notifiche
+        BentoCard(
+          accent: ChronosColors.milanRed,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                value: s.milanCalendarEnabled,
+                onChanged: (v) {
+                  s.milanCalendarEnabled = v;
+                  s.persist();
+                  if (v) s.syncMilan(force: true);
+                },
+                title: Text('Calendario & Risultati AC Milan', style: ChronosText.serif(17)),
+                subtitle: Text(
+                  'Partite Serie A e Champions aggiunte automaticamente in Agenda come eventi',
+                  style: ChronosText.sans(12, color: ChronosColors.textMuted),
+                ),
+              ),
+              if (s.milanCalendarEnabled) ...[
+                const SizedBox(height: 6),
+                DropdownButtonFormField<int?>(
+                  initialValue: s.milanNotifyBeforeMins,
+                  decoration: const InputDecoration(labelText: 'Notifica pre-partita'),
+                  items: const [
+                    DropdownMenuItem<int?>(value: null, child: Text('Nessuna notifica')),
+                    DropdownMenuItem<int?>(value: 15, child: Text('15 minuti prima')),
+                    DropdownMenuItem<int?>(value: 30, child: Text('30 minuti prima')),
+                    DropdownMenuItem<int?>(value: 60, child: Text('1 ora prima')),
+                  ],
+                  onChanged: (v) {
+                    s.milanNotifyBeforeMins = v;
+                    s.persist();
+                    s.syncMilan(force: true);
+                  },
                 ),
                 const SizedBox(height: 10),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    onPressed: store.reopenOnboarding,
-                    icon: const Icon(Icons.auto_fix_high_rounded, size: 18),
-                    label: const Text('Riapri configurazione guidata iniziale'),
-                  ),
+                OutlinedButton.icon(
+                  onPressed: () => s.syncMilan(force: true),
+                  icon: const Icon(Icons.sports_soccer_rounded, size: 17),
+                  label: const Text('Aggiorna calendario Milan ora'),
                 ),
               ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+
+        // 3. Watch Ultra 2 + Notifiche Android + Widget Mensile
+        BentoCard(
+          accent: ChronosColors.teal,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Samsung Watch, Notifiche & Widget', style: ChronosText.serif(17)),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  FilledButton.icon(
+                    onPressed: () async {
+                      final ok = await s.syncWatchUltra();
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            ok
+                                ? 'Health Connect sincronizzato con Watch Ultra 2!'
+                                : 'Nessuna nuova lettura locale da Health Connect.',
+                          ),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.watch_rounded, size: 17),
+                    label: const Text('Sync Watch Ultra 2'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      final granted = await s.nativeBridge.requestNotificationPermission();
+                      await s.rescheduleNotifications();
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            granted
+                                ? 'Notifiche Android attive e rischedulate.'
+                                : 'Consenti le notifiche nelle impostazioni di sistema Android.',
+                          ),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.notifications_active_outlined, size: 17),
+                    label: const Text('Abilita Notifiche'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      await s.pushWidgetSnapshot();
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Widget Android Calendario Mensile aggiornato!'),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.widgets_outlined, size: 17),
+                    label: const Text('Aggiorna Widget Home'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+
+        // 4. Aggiornamenti Automatici In-App
+        AnimatedBuilder(
+          animation: s.updater,
+          builder: (_, __) {
+            final u = s.updater;
+            final avail = u.availableUpdate;
+            return BentoCard(
+              accent: ChronosColors.primary,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.system_update_rounded, color: ChronosColors.primaryLight, size: 19),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Aggiornamenti Chronos',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: ChronosText.serif(17),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(u.currentLabel, style: ChronosText.mono(11, color: ChronosColors.textMuted)),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: s.autoCheckUpdates,
+                    onChanged: (v) {
+                      s.autoCheckUpdates = v;
+                      s.persist();
+                    },
+                    title: const Text('Controllo automatico all’avvio', style: TextStyle(fontSize: 13)),
+                  ),
+                  if (u.statusMessage.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Text(u.statusMessage, style: ChronosText.sans(12, color: ChronosColors.textSecondary)),
+                    ),
+                  if (u.downloading)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: LinearProgressIndicator(value: u.downloadProgress),
+                    ),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: u.checking ? null : () => u.checkForUpdates(silent: false),
+                        icon: const Icon(Icons.refresh_rounded, size: 17),
+                        label: Text(u.checking ? 'Controllo...' : 'Controlla ora'),
+                      ),
+                      if (avail != null)
+                        FilledButton.icon(
+                          onPressed: u.downloading
+                              ? null
+                              : () async {
+                                  final err = await u.downloadAndInstall(avail);
+                                  if (err != null && context.mounted) {
+                                    ScaffoldMessenger.of(context)
+                                        .showSnackBar(SnackBar(content: Text(err)));
+                                  }
+                                },
+                          icon: const Icon(Icons.download_rounded, size: 17),
+                          label: Text('Installa v${avail.version}'),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+        const SizedBox(height: 14),
+
+        // 5. Calendari Esterni (.ics) — Aggiungi, Rinomina, Colore, Attiva/Disattiva
+        _buildExternalCalendarsCard(context, s),
+      ],
+    );
+  }
+
+  Widget _buildExternalCalendarsCard(BuildContext context, ChronosStore s) {
+    final cals = s.activeCalendars;
+    return BentoCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SectionHeader(
+            title: 'Calendari Esterni (.ics)',
+            subtitle: 'Google Calendar, Università, Lavoro (con supporto RRULE)',
+            trailing: IconButton.outlined(
+              onPressed: () => _showCalendarDialog(context, s),
+              icon: const Icon(Icons.add_rounded, size: 18),
+            ),
+          ),
+          const SizedBox(height: 10),
+          if (cals.isEmpty)
+            Text(
+              'Nessun calendario esterno configurato. Tocca + per aggiungere un URL .ics.',
+              style: ChronosText.sans(12.5, color: ChronosColors.textMuted),
+            )
+          else
+            for (final cal in cals)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: CircleAvatar(backgroundColor: cal.color, radius: 10),
+                title: Text(cal.name, style: ChronosText.sans(14, weight: FontWeight.w600)),
+                subtitle: Text(
+                  cal.icsUrl.isEmpty ? cal.source : cal.icsUrl,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: ChronosText.sans(11.5, color: ChronosColors.textMuted),
+                ),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Switch(
+                      value: cal.enabled,
+                      onChanged: (v) {
+                        cal.enabled = v;
+                        cal.updatedAt = DateTime.now().millisecondsSinceEpoch;
+                        s.persist();
+                      },
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.edit_outlined, size: 18),
+                      onPressed: () => _showCalendarDialog(context, s, existing: cal),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.delete_outline_rounded, size: 18, color: ChronosColors.rose),
+                      onPressed: () => s.deleteExternalCalendar(cal.id),
+                    ),
+                  ],
+                ),
+              ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildModulesTab(ChronosStore s) {
+    const modLabels = {
+      'home': 'Oggi (Home)',
+      'calendar': 'Agenda & Calendario',
+      'gym': 'Palestra (Solo Leveling)',
+      'study': 'Studio (Biblioteca Arcana)',
+      'work': 'Lavoro PT',
+      'health': 'Salute & Watch Ultra 2',
+      'atlas': 'Atlas (Film, Anime, Manga)',
+      'finances': 'Finanze (Pianeta del Tesoro)',
+    };
+    const watchLabels = {
+      'watchHeartRate': 'Grafico Battito Cardiaco (G/S/M)',
+      'watchBiaSpo2': 'Sensori BIA, SpO2, HRV & Kcal',
+      'watchSteps': 'Contapassi giornaliero',
+      'watchSleep': 'Arco Sonno & Recupero',
+      'livingParticles': 'Particelle e animazioni diorama 60fps',
+    };
+
+    return Column(
+      children: [
+        BentoCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Moduli Visibili', style: ChronosText.serif(17)),
+              const SizedBox(height: 8),
+              for (final entry in modLabels.entries)
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: s.modules[entry.key] != false,
+                  onChanged: entry.key == 'home'
+                      ? null
+                      : (v) {
+                          s.modules[entry.key] = v;
+                          s.persist();
+                        },
+                  title: Text(entry.value, style: ChronosText.sans(13.5)),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        BentoCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Sensori Watch & Stile Visivo', style: ChronosText.serif(17)),
+              const SizedBox(height: 8),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                value: s.unifiedTheme,
+                onChanged: (v) {
+                  s.unifiedTheme = v;
+                  s.persist();
+                },
+                title: Text('Sfondo unificato su tutti i moduli', style: ChronosText.sans(13.5)),
+              ),
+              for (final entry in watchLabels.entries)
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: s.subWidgets[entry.key] != false,
+                  onChanged: (v) {
+                    s.subWidgets[entry.key] = v;
+                    s.persist();
+                  },
+                  title: Text(entry.value, style: ChronosText.sans(13.5)),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildProfileTab(BuildContext context, ChronosStore s) {
+    return BentoCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Dati Personali & Obiettivi', style: ChronosText.serif(17)),
+          const SizedBox(height: 12),
+          TextField(controller: _nameCtrl, decoration: const InputDecoration(labelText: 'Nome')),
+          const SizedBox(height: 10),
+          TextField(controller: _titleCtrl, decoration: const InputDecoration(labelText: 'Titolo RPG (opzionale)')),
+          const SizedBox(height: 10),
+          TextField(controller: _uniCtrl, decoration: const InputDecoration(labelText: 'Università / Corso')),
+          const SizedBox(height: 10),
+          TextField(controller: _roleCtrl, decoration: const InputDecoration(labelText: 'Lavoro')),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _waterCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Bicchieri/giorno'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: TextField(
+                  controller: _stepsCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Passi/giorno'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: TextField(
+                  controller: _budgetCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Budget €/gg'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: () {
+                    s.userName = _nameCtrl.text.trim();
+                    s.playerTitle = _titleCtrl.text.trim();
+                    s.university = _uniCtrl.text.trim();
+                    s.workRole = _roleCtrl.text.trim();
+                    s.waterGoal = int.tryParse(_waterCtrl.text) ?? s.waterGoal;
+                    s.stepsGoal = int.tryParse(_stepsCtrl.text) ?? s.stepsGoal;
+                    s.dailyAllowanceBase =
+                        double.tryParse(_budgetCtrl.text.replaceAll(',', '.')) ?? s.dailyAllowanceBase;
+                    s.persist();
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Profilo salvato.')),
+                    );
+                  },
+                  icon: const Icon(Icons.save_rounded, size: 17),
+                  label: const Text('Salva Profilo'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: () => s.reopenOnboarding(),
+              icon: const Icon(Icons.tune_rounded, size: 17),
+              label: const Text('Riapri configurazione guidata'),
             ),
           ),
         ],
-      ],
+      ),
+    );
+  }
+
+  Future<void> _showCalendarDialog(
+    BuildContext context,
+    ChronosStore s, {
+    ExternalCalendar? existing,
+  }) async {
+    final nameCtrl = TextEditingController(text: existing?.name ?? '');
+    final urlCtrl = TextEditingController(text: existing?.icsUrl ?? '');
+    int colorHex = existing?.colorHex ?? 0xFF7C83FF;
+    const colors = [0xFF7C83FF, 0xFF3CDDC7, 0xFFEEC063, 0xFFFFB4AB, 0xFF60A5FA, 0xFFE11D48];
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: Text(existing == null ? 'Aggiungi Calendario' : 'Modifica Calendario',
+              style: ChronosText.serif(19)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(controller: nameCtrl, autofocus: true, decoration: const InputDecoration(labelText: 'Nome calendario')),
+              const SizedBox(height: 10),
+              TextField(controller: urlCtrl, decoration: const InputDecoration(labelText: 'URL .ics (Google / Apple / Uni)')),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                children: colors.map((hex) {
+                  final sel = colorHex == hex;
+                  return GestureDetector(
+                    onTap: () => setS(() => colorHex = hex),
+                    child: Container(
+                      width: 28,
+                      height: 28,
+                      decoration: BoxDecoration(
+                        color: Color(hex),
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: sel ? Colors.white : Colors.transparent,
+                          width: 2.5,
+                        ),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annulla')),
+            FilledButton(
+              onPressed: () {
+                if (nameCtrl.text.trim().isEmpty) return;
+                if (existing != null) {
+                  existing.name = nameCtrl.text.trim();
+                  existing.icsUrl = urlCtrl.text.trim();
+                  existing.colorHex = colorHex;
+                  existing.updatedAt = DateTime.now().millisecondsSinceEpoch;
+                  s.persist();
+                } else {
+                  s.addExternalCalendar(
+                    ExternalCalendar(
+                      id: 'cal_${DateTime.now().millisecondsSinceEpoch}',
+                      name: nameCtrl.text.trim(),
+                      source: 'URL .ics',
+                      colorHex: colorHex,
+                      icsUrl: urlCtrl.text.trim(),
+                    ),
+                  );
+                }
+                Navigator.pop(ctx);
+              },
+              child: const Text('Salva'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 
 import '../core/theme.dart';
+import '../models/chronos_models.dart';
 import '../services/chronos_store.dart';
 import '../widgets/anatomy_and_charts.dart';
+import '../widgets/diorama_sliver.dart';
 import '../widgets/glass_card.dart';
 
 class HealthScreen extends StatefulWidget {
@@ -14,18 +16,8 @@ class HealthScreen extends StatefulWidget {
 }
 
 class _HealthScreenState extends State<HealthScreen> {
-  String _hrPeriod = 'day'; // day | week | month
-  bool _pouring = false;
+  String _hrPeriod = 'day';
   bool _syncingWatch = false;
-
-  void _addWater() {
-    setState(() => _pouring = true);
-    widget.store.waterGlasses = (widget.store.waterGlasses + 1).clamp(0, 20);
-    widget.store.persist();
-    Future.delayed(const Duration(milliseconds: 650), () {
-      if (mounted) setState(() => _pouring = false);
-    });
-  }
 
   Future<void> _syncWatch() async {
     setState(() => _syncingWatch = true);
@@ -36,8 +28,8 @@ class _HealthScreenState extends State<HealthScreen> {
       SnackBar(
         content: Text(
           ok
-              ? 'Samsung Galaxy Watch Ultra sincronizzato via Health Connect!'
-              : 'Health Connect non autorizzato o non disponibile su questo dispositivo.',
+              ? 'Dati Samsung Galaxy Watch Ultra 2 aggiornati da Health Connect.'
+              : 'Health Connect non ha restituito nuove letture su questo dispositivo (sul Tab si aggiornano via Cloud Sync dal tuo S26 Ultra).',
         ),
       ),
     );
@@ -45,361 +37,295 @@ class _HealthScreenState extends State<HealthScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final store = widget.store;
-    final sw = store.subWidgets;
+    final s = widget.store;
+    final log = s.todayHealth;
+    final isTablet = MediaQuery.sizeOf(context).width >= 840;
+    final showHr = s.subWidgets['watchHeartRate'] != false;
+    final showBia = s.subWidgets['watchBiaSpo2'] != false;
+    final showSteps = s.subWidgets['watchSteps'] != false;
+    final showSleep = s.subWidgets['watchSleep'] != false;
+    final stepPct = (log.steps / (s.stepsGoal <= 0 ? 10000 : s.stepsGoal)).clamp(0.0, 1.0);
 
-    final hrValues = _hrPeriod == 'day'
-        ? store.hrDaySeries
-        : (_hrPeriod == 'week' ? store.hrWeekSeries : store.hrMonthSeries);
-    final hrLabels = _hrPeriod == 'day'
-        ? const ['00', '04', '08', '10', '13', '16', '19', 'Ora']
-        : (_hrPeriod == 'week'
-            ? const ['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom']
-            : const ['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', 'S8']);
-
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(18, 16, 18, 110),
-      children: [
-        ChronosSectionHeader(
-          kicker: 'Pandora · Samsung Galaxy Watch Ultra',
-          title: 'Salute & Biometria',
-          subtitle: store.healthConnectEnabled
-              ? 'Health Connect attivo · Tutti i sensori configurabili nel Profilo'
-              : 'Collega Android Health Connect per leggere i dati live dal tuo Watch Ultra',
-          accent: ChronosColors.emerald,
-          trailing: FilledButton.icon(
-            style: FilledButton.styleFrom(
-              backgroundColor: ChronosColors.emerald,
-              foregroundColor: Colors.black,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    return CustomScrollView(
+      physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+      slivers: [
+        DioramaSliverAppBar(
+          section: 'health',
+          title: 'Salute & Watch',
+          subtitle: log.fromWatch
+              ? 'Sincronizzato con Galaxy Watch Ultra 2 · ${log.dateIso}'
+              : 'Samsung Health Connect · ${log.dateIso}',
+          unifiedTheme: s.unifiedTheme,
+          progress: stepPct,
+          particlesEnabled: s.subWidgets['livingParticles'] != false,
+          hotspotLabel: log.steps > 0 ? '${log.steps} passi' : 'Watch Ultra 2',
+          onHotspotTap: _syncWatch,
+          bottomChips: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                ChronosPill(
+                  label: _syncingWatch ? 'Sincronizzo Watch...' : 'Sync Watch Ultra 2',
+                  icon: Icons.watch_rounded,
+                  color: ChronosColors.teal,
+                  filled: true,
+                  onTap: _syncingWatch ? null : _syncWatch,
+                ),
+                const SizedBox(width: 8),
+                ChronosPill(
+                  label: 'Acqua ${log.waterGlasses}/${s.waterGoal}',
+                  icon: Icons.water_drop_rounded,
+                  color: ChronosColors.primaryLight,
+                  onTap: () {
+                    log.waterGlasses += 1;
+                    log.updatedAt = DateTime.now().millisecondsSinceEpoch;
+                    s.persist();
+                  },
+                ),
+              ],
             ),
-            onPressed: _syncingWatch ? null : _syncWatch,
-            icon: _syncingWatch
-                ? const SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black),
-                  )
-                : const Icon(Icons.watch_rounded, size: 17),
-            label: const Text('Sync Watch'),
           ),
         ),
-        const SizedBox(height: 14),
-
-        // 1. Grafico Battito Cardiaco (Giornaliero / Settimanale / Mensile)
-        if (sw['watchHeartRate'] != false) ...[
-          ChronosGlass(
-            borderColor: ChronosColors.rose.withValues(alpha: 0.35),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Icon(Icons.favorite_rounded, color: ChronosColors.rose, size: 20),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text('Battito Cardiaco', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-                          Text(
-                            store.heartRateNow > 0
-                                ? 'Attuale ${store.heartRateNow} bpm · Riposo ${store.restingHr} bpm · HRV ${store.hrvMs} ms'
-                                : 'Sincronizza il Galaxy Watch Ultra per leggere i battiti',
-                            style: const TextStyle(fontSize: 11.5, color: ChronosColors.textDim),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                SegmentedButton<String>(
-                  segments: const [
-                    ButtonSegment(value: 'day', label: Text('Giorno')),
-                    ButtonSegment(value: 'week', label: Text('Settimana')),
-                    ButtonSegment(value: 'month', label: Text('Mese')),
-                  ],
-                  selected: {_hrPeriod},
-                  onSelectionChanged: (s) => setState(() => _hrPeriod = s.first),
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(isTablet ? 24 : 16, 8, isTablet ? 24 : 16, 108),
+          sliver: SliverList(
+            delegate: SliverChildListDelegate([
+              if (showSteps) ...[
+                _buildStepsCard(s, stepPct),
+                const SizedBox(height: 14),
+              ],
+              if (showHr) ...[
+                HeartRateAreaChart(
+                  period: _hrPeriod,
+                  onPeriodChanged: (p) => setState(() => _hrPeriod = p),
+                  samples: s.hrSeriesFor(_hrPeriod),
+                  liveBpm: log.heartRateNow,
+                  restingBpm: log.restingHr,
                 ),
                 const SizedBox(height: 14),
-                if (hrValues.length >= 2)
-                  HeartRateAreaChart(values: hrValues, labels: hrLabels)
-                else
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 14),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.25),
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: const Text(
-                      'Nessun dato battito ancora sincronizzato. Premi "Sync Watch" in alto dopo aver collegato Health Connect.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: ChronosColors.textDim, fontSize: 12.5),
-                    ),
-                  ),
               ],
-            ),
-          ),
-          const SizedBox(height: 14),
-        ],
-
-        // 2. Sensori Watch Ultra (Energy Score, SpO2, HRV, Stress, BIA, VO2 Max, Active kcal)
-        if (sw['watchBiaSpo2'] != false) ...[
-          ChronosGlass(
-            borderColor: ChronosColors.cyan.withValues(alpha: 0.30),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'SENSORI GALAXY WATCH ULTRA',
-                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: ChronosColors.cyan, letterSpacing: 1.1),
-                ),
-                const SizedBox(height: 12),
-                GridView.count(
-                  crossAxisCount: MediaQuery.sizeOf(context).width >= 820 ? 4 : 2,
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  mainAxisSpacing: 8,
-                  crossAxisSpacing: 8,
-                  childAspectRatio: 2.05,
+              if (showBia) ...[
+                _buildWatchMetricsGrid(log),
+                const SizedBox(height: 14),
+              ],
+              if (isTablet)
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _metricTile('Energy Score', store.readiness > 0 ? '${store.readiness}/100' : '--', ChronosColors.emerald),
-                    _metricTile('SpO2 Ossigeno', store.spo2Pct > 0 ? '${store.spo2Pct}%' : '--', ChronosColors.sky),
-                    _metricTile('HRV Recupero', store.hrvMs > 0 ? '${store.hrvMs} ms' : '--', ChronosColors.accent),
-                    _metricTile('Stress', store.stressLevel > 0 ? '${store.stressLevel}' : '--', ChronosColors.cyan),
-                    _metricTile('Massa Muscolare', store.musclePct > 0 ? '${store.musclePct}%' : '--', ChronosColors.emerald),
-                    _metricTile('Massa Grassa BIA', store.bodyFatPct > 0 ? '${store.bodyFatPct}%' : '--', ChronosColors.star),
-                    _metricTile('VO2 Max', store.vo2Max > 0 ? '${store.vo2Max}' : '--', ChronosColors.accentHot),
-                    _metricTile('Kcal Attive', store.activeKcal > 0 ? '${store.activeKcal} kcal' : '--', ChronosColors.rose),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-        ],
-
-        // 3. Passi Giornalieri + Idratazione Animata
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (sw['watchSteps'] != false)
-              Expanded(
-                child: ChronosGlass(
-                  borderColor: ChronosColors.emerald.withValues(alpha: 0.30),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text('Passi Giornalieri', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          SizedBox(
-                            width: 56,
-                            height: 56,
-                            child: Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                CircularProgressIndicator(
-                                  value: (store.steps / store.stepsGoal).clamp(0.0, 1.0),
-                                  strokeWidth: 6,
-                                  backgroundColor: Colors.white12,
-                                  valueColor: const AlwaysStoppedAnimation(ChronosColors.emerald),
-                                ),
-                                Center(
-                                  child: Text(
-                                    '${((store.steps / store.stepsGoal) * 100).round()}%',
-                                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  '${store.steps}',
-                                  style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900),
-                                ),
-                                Text(
-                                  'su ${store.stepsGoal}',
-                                  style: const TextStyle(fontSize: 11.5, color: ChronosColors.textDim),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      OutlinedButton(
-                        onPressed: () {
-                          store.steps += 500;
-                          store.persist();
+                    Expanded(
+                      child: PouringWaterCard(
+                        glasses: log.waterGlasses,
+                        goal: s.waterGoal,
+                        animate: s.subWidgets['livingParticles'] != false,
+                        onAdd: () {
+                          log.waterGlasses += 1;
+                          log.updatedAt = DateTime.now().millisecondsSinceEpoch;
+                          s.awardXp(10, 'RES');
+                          s.persist();
                         },
-                        child: const Text('+500 passi'),
+                        onRemove: () {
+                          if (log.waterGlasses > 0) {
+                            log.waterGlasses -= 1;
+                            log.updatedAt = DateTime.now().millisecondsSinceEpoch;
+                            s.persist();
+                          }
+                        },
                       ),
-                    ],
-                  ),
-                ),
-              ),
-            if (sw['watchSteps'] != false) const SizedBox(width: 12),
-            Expanded(
-              child: ChronosGlass(
-                borderColor: ChronosColors.sky.withValues(alpha: 0.35),
-                child: Column(
-                  children: [
-                    const Text('Idratazione', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-                    const SizedBox(height: 6),
-                    AnimatedWaterGlass(
-                      ratio: store.waterGlasses / store.waterGoal,
-                      pouring: _pouring,
                     ),
-                    const SizedBox(height: 6),
-                    Text(
-                      '${(store.waterGlasses * 0.25).toStringAsFixed(2)}L / ${(store.waterGoal * 0.25).toStringAsFixed(1)}L',
-                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        IconButton.outlined(
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () {
-                            store.waterGlasses = (store.waterGlasses - 1).clamp(0, 20);
-                            store.persist();
-                          },
-                          icon: const Icon(Icons.remove_rounded, size: 16),
-                        ),
-                        const SizedBox(width: 6),
-                        FilledButton(
-                          style: FilledButton.styleFrom(
-                            backgroundColor: ChronosColors.sky,
-                            foregroundColor: Colors.black,
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                          ),
-                          onPressed: _addWater,
-                          child: const Text('+250ml'),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 14),
-
-        // 4. Sonno + Nutrizione Macro
-        if (sw['watchSleep'] != false || sw['nutritionMacros'] != false)
-          ChronosGlass(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (sw['watchSleep'] != false) ...[
-                  Row(
-                    children: [
-                      SleepMoonArc(hours: store.sleepHours),
+                    if (showSleep) ...[
                       const SizedBox(width: 14),
                       Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text('Qualità del Sonno', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800)),
-                            const SizedBox(height: 4),
-                            Text(
-                              '${store.sleepHours.toStringAsFixed(1)} ore registrate · Recupero muscolare ottimale',
-                              style: const TextStyle(fontSize: 12, color: ChronosColors.textDim),
-                            ),
-                            const SizedBox(height: 8),
-                            const Wrap(
-                              spacing: 6,
-                              children: [
-                                ChronosPill(label: 'REM 24%', color: ChronosColors.accent),
-                                ChronosPill(label: 'Profondo 22%', color: ChronosColors.cyan),
-                              ],
-                            ),
-                          ],
+                        child: DraggableSleepMoonCard(
+                          sleepHours: log.sleepHours,
+                          onChanged: (v) {
+                            log.sleepHours = v;
+                            log.updatedAt = DateTime.now().millisecondsSinceEpoch;
+                            s.persist();
+                          },
                         ),
                       ),
                     ],
+                  ],
+                )
+              else ...[
+                PouringWaterCard(
+                  glasses: log.waterGlasses,
+                  goal: s.waterGoal,
+                  animate: s.subWidgets['livingParticles'] != false,
+                  onAdd: () {
+                    log.waterGlasses += 1;
+                    log.updatedAt = DateTime.now().millisecondsSinceEpoch;
+                    s.awardXp(10, 'RES');
+                    s.persist();
+                  },
+                  onRemove: () {
+                    if (log.waterGlasses > 0) {
+                      log.waterGlasses -= 1;
+                      log.updatedAt = DateTime.now().millisecondsSinceEpoch;
+                      s.persist();
+                    }
+                  },
+                ),
+                if (showSleep) ...[
+                  const SizedBox(height: 14),
+                  DraggableSleepMoonCard(
+                    sleepHours: log.sleepHours,
+                    onChanged: (v) {
+                      log.sleepHours = v;
+                      log.updatedAt = DateTime.now().millisecondsSinceEpoch;
+                      s.persist();
+                    },
                   ),
-                ],
-                if (sw['watchSleep'] != false && sw['nutritionMacros'] != false)
-                  const Divider(height: 24, color: Colors.white12),
-                if (sw['nutritionMacros'] != false) ...[
-                  Row(
-                    children: [
-                      const Text('Nutrizione & Macro', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800)),
-                      const Spacer(),
-                      Text(
-                        '${store.calories} / ${store.caloriesGoal} kcal',
-                        style: const TextStyle(color: ChronosColors.star, fontWeight: FontWeight.w700),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  _macroBar('Proteine', store.protein, store.proteinGoal, ChronosColors.emerald),
-                  const SizedBox(height: 8),
-                  _macroBar('Carboidrati', store.carbs, store.carbsGoal, ChronosColors.sky),
-                  const SizedBox(height: 8),
-                  _macroBar('Grassi', store.fats, store.fatsGoal, ChronosColors.star),
                 ],
               ],
-            ),
+              const SizedBox(height: 14),
+              _buildMoodEnergyCard(s),
+            ]),
           ),
+        ),
       ],
     );
   }
 
-  Widget _metricTile(String label, String value, Color accent) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.30),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: accent.withValues(alpha: 0.30)),
-      ),
+  Widget _buildStepsCard(ChronosStore s, double pct) {
+    final log = s.todayHealth;
+    return BentoCard(
+      accent: ChronosColors.teal,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Text(label, style: const TextStyle(fontSize: 11, color: ChronosColors.textDim)),
-          const SizedBox(height: 2),
-          Text(value, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: accent)),
+          Row(
+            children: [
+              const Icon(Icons.directions_walk_rounded, color: ChronosColors.teal, size: 20),
+              const SizedBox(width: 8),
+              Text('Passi Giornalieri', style: ChronosText.serif(16)),
+              const Spacer(),
+              Text(
+                '${log.steps} / ${s.stepsGoal}',
+                style: ChronosText.mono(15, color: ChronosColors.teal),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: LinearProgressIndicator(
+              value: pct,
+              minHeight: 8,
+              backgroundColor: ChronosColors.surfaceHighest,
+              valueColor: const AlwaysStoppedAnimation(ChronosColors.teal),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            log.steps == 0
+                ? 'Tocca "Sync Watch Ultra 2" per leggere i passi da Samsung Health Connect.'
+                : '${(pct * 100).round()}% dell’obiettivo · ${log.activeKcal} kcal attive',
+            style: ChronosText.sans(12, color: ChronosColors.textMuted),
+          ),
         ],
       ),
     );
   }
 
-  Widget _macroBar(String label, int val, int goal, Color col) {
-    return Column(
-      children: [
-        Row(
-          children: [
-            Text(label, style: const TextStyle(fontSize: 12.5, color: ChronosColors.textDim)),
-            const Spacer(),
-            Text('${val}g / ${goal}g', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-          ],
-        ),
-        const SizedBox(height: 4),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(99),
-          child: LinearProgressIndicator(
-            minHeight: 6,
-            value: (val / goal).clamp(0.0, 1.0),
-            backgroundColor: Colors.white10,
-            valueColor: AlwaysStoppedAnimation(col),
+  Widget _buildWatchMetricsGrid(DailyHealthLog log) {
+    final cards = [
+      ('HR Riposo', log.restingHr > 0 ? '${log.restingHr} bpm' : '—', Icons.favorite_border_rounded, ChronosColors.rose),
+      ('HRV', log.hrvMs > 0 ? '${log.hrvMs} ms' : '—', Icons.monitor_heart_outlined, ChronosColors.primaryLight),
+      ('SpO2', log.spo2Pct > 0 ? '${log.spo2Pct}%' : '—', Icons.air_rounded, ChronosColors.teal),
+      ('Kcal Attive', log.activeKcal > 0 ? '${log.activeKcal}' : '—', Icons.local_fire_department_outlined, ChronosColors.gold),
+      ('Massa Grassa', log.bodyFatPct > 0 ? '${log.bodyFatPct.toStringAsFixed(1)}%' : '—', Icons.accessibility_new_rounded, ChronosColors.primary),
+    ];
+
+    return Wrap(
+      spacing: 10,
+      runSpacing: 10,
+      children: cards.map((c) {
+        return SizedBox(
+          width: 158,
+          child: BentoCard(
+            padding: const EdgeInsets.all(13),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(c.$3, size: 17, color: c.$4),
+                const SizedBox(height: 8),
+                Text(c.$1, style: ChronosText.sans(11.5, color: ChronosColors.textMuted)),
+                const SizedBox(height: 2),
+                Text(c.$2, style: ChronosText.mono(16, color: ChronosColors.text)),
+              ],
+            ),
           ),
-        ),
-      ],
+        );
+      }).toList(),
+    );
+  }
+
+  Widget _buildMoodEnergyCard(ChronosStore s) {
+    final log = s.todayHealth;
+    const moods = [
+      (1, Icons.sentiment_very_dissatisfied_rounded, 'Basso'),
+      (2, Icons.sentiment_dissatisfied_rounded, 'Stanco'),
+      (3, Icons.sentiment_neutral_rounded, 'Neutro'),
+      (4, Icons.sentiment_satisfied_rounded, 'Bene'),
+      (5, Icons.sentiment_very_satisfied_rounded, 'Top'),
+    ];
+    return BentoCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text('Umore & Energia', style: ChronosText.serif(16)),
+              const Spacer(),
+              Text('Energia ${log.energy.round()}%', style: ChronosText.mono(12, color: ChronosColors.gold)),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: moods.map((m) {
+              final sel = log.mood == m.$1;
+              return GestureDetector(
+                onTap: () {
+                  log.mood = m.$1;
+                  log.updatedAt = DateTime.now().millisecondsSinceEpoch;
+                  s.persist();
+                },
+                child: Column(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(9),
+                      decoration: BoxDecoration(
+                        color: sel ? ChronosColors.teal.withValues(alpha: 0.2) : ChronosColors.surfaceHigh,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: sel ? ChronosColors.teal : ChronosColors.ghostBorder(0.1),
+                        ),
+                      ),
+                      child: Icon(m.$2, size: 20, color: sel ? ChronosColors.teal : ChronosColors.textMuted),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(m.$3, style: ChronosText.sans(10.5, color: sel ? ChronosColors.teal : ChronosColors.textMuted)),
+                  ],
+                ),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 8),
+          Slider(
+            value: log.energy.clamp(0.0, 100.0),
+            min: 0,
+            max: 100,
+            activeColor: ChronosColors.gold,
+            onChanged: (v) {
+              log.energy = v;
+              log.updatedAt = DateTime.now().millisecondsSinceEpoch;
+              s.persist();
+            },
+          ),
+        ],
+      ),
     );
   }
 }

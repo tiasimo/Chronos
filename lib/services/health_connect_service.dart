@@ -12,6 +12,8 @@ class WatchHealthSnapshot {
     required this.activeKcal,
     required this.bodyFatPct,
     required this.dailyHrSeries,
+    required this.weeklyHrSeries,
+    required this.monthlyHrSeries,
     required this.syncedLive,
   });
 
@@ -24,10 +26,13 @@ class WatchHealthSnapshot {
   final int activeKcal;
   final double bodyFatPct;
   final List<double> dailyHrSeries;
+  final List<double> weeklyHrSeries;
+  final List<double> monthlyHrSeries;
   final bool syncedLive;
 }
 
-/// Legge i sensori del Samsung Galaxy Watch Ultra tramite Samsung Health -> Android Health Connect.
+/// Legge i sensori del Samsung Galaxy Watch Ultra 2 tramite Android Health Connect
+/// (zero valori finti di fallback: restituisce solo misure reali).
 class HealthConnectService {
   final Health _health = Health();
   bool _configured = false;
@@ -66,6 +71,7 @@ class HealthConnectService {
       final startOfDay = DateTime(now.year, now.month, now.day);
       final steps = await _health.getTotalStepsInInterval(startOfDay, now) ?? 0;
 
+      // Dati ultime 24h per KPI odierni
       final points = await _health.getHealthDataFromTypes(
         types: _types,
         startTime: now.subtract(const Duration(hours: 24)),
@@ -80,7 +86,7 @@ class HealthConnectService {
       double? bodyFat;
       double activeKcal = 0;
       double sleepMins = 0;
-      final hrPoints = <double>[];
+      final hr24 = <double>[];
 
       for (final p in clean) {
         final v = p.value;
@@ -89,7 +95,7 @@ class HealthConnectService {
           case HealthDataType.HEART_RATE:
             if (numVal != null) {
               lastHr = numVal;
-              hrPoints.add(numVal);
+              hr24.add(numVal);
             }
           case HealthDataType.RESTING_HEART_RATE:
             if (numVal != null) rhr = numVal;
@@ -108,21 +114,56 @@ class HealthConnectService {
         }
       }
 
+      // Serie battito 7 giorni e 30 giorni (bucket medi reali)
+      final hr7d = await _fetchHrBuckets(now.subtract(const Duration(days: 7)), now, 7);
+      final hr30d = await _fetchHrBuckets(now.subtract(const Duration(days: 28)), now, 8);
+
       return WatchHealthSnapshot(
         steps: steps,
-        heartRateNow: (lastHr ?? 62).round(),
-        restingHr: (rhr ?? 48).round(),
-        hrvMs: (hrv ?? 74).round(),
-        spo2Pct: (spo2 ?? 98).round(),
-        sleepHours: sleepMins > 0 ? double.parse((sleepMins / 60).toStringAsFixed(1)) : 7.6,
-        activeKcal: activeKcal > 0 ? activeKcal.round() : 540,
-        bodyFatPct: bodyFat ?? 11.8,
-        dailyHrSeries: hrPoints.length >= 4 ? hrPoints.take(8).toList() : const [52, 48, 66, 152, 72, 92, 80, 62],
+        heartRateNow: (lastHr ?? 0).round(),
+        restingHr: (rhr ?? 0).round(),
+        hrvMs: (hrv ?? 0).round(),
+        spo2Pct: (spo2 ?? 0).round(),
+        sleepHours: sleepMins > 0 ? double.parse((sleepMins / 60).toStringAsFixed(1)) : 0,
+        activeKcal: activeKcal.round(),
+        bodyFatPct: bodyFat ?? 0,
+        dailyHrSeries: _downsample(hr24, 8),
+        weeklyHrSeries: hr7d,
+        monthlyHrSeries: hr30d,
         syncedLive: true,
       );
     } catch (e) {
       debugPrint('Health Connect sync error: $e');
       return null;
     }
+  }
+
+  Future<List<double>> _fetchHrBuckets(DateTime start, DateTime end, int count) async {
+    try {
+      final pts = await _health.getHealthDataFromTypes(
+        types: const [HealthDataType.HEART_RATE],
+        startTime: start,
+        endTime: end,
+      );
+      final vals = pts
+          .map((p) => p.value is NumericHealthValue ? (p.value as NumericHealthValue).numericValue.toDouble() : null)
+          .whereType<double>()
+          .toList();
+      return _downsample(vals, count);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  static List<double> _downsample(List<double> src, int maxPoints) {
+    if (src.isEmpty) return const [];
+    if (src.length <= maxPoints) return src;
+    final step = src.length / maxPoints;
+    return List.generate(maxPoints, (i) {
+      final start = (i * step).floor();
+      final end = ((i + 1) * step).ceil().clamp(start + 1, src.length);
+      final slice = src.sublist(start, end);
+      return slice.reduce((a, b) => a + b) / slice.length;
+    });
   }
 }

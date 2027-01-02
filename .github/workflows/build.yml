@@ -47,7 +47,7 @@ jobs:
             echo "WARNING: Signing secrets missing, falling back to debug key."
           fi
 
-      - name: Patch Android for Health Connect, Updater & Chronos Icon
+      - name: Patch Android for Health Connect, Monthly Widget, Notifications, Updater & Icon
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq python3-pil
@@ -59,15 +59,15 @@ jobs:
       - name: Analyze Dart code
         run: flutter analyze --no-fatal-infos
 
-      - name: Run Flutter widget & layout tests
+      - name: Run Flutter unit & layout tests
         run: flutter test
 
       - name: Build release APKs (split-per-abi)
         run: |
           flutter build apk --release --split-per-abi \
-            --build-name=1.0.${{ github.run_number }} \
+            --build-name=2.0.${{ github.run_number }} \
             --build-number=${{ github.run_number }} \
-            --dart-define=CHRONOS_VERSION=1.0.${{ github.run_number }} \
+            --dart-define=CHRONOS_VERSION=2.0.${{ github.run_number }} \
             --dart-define=CHRONOS_BUILD=${{ github.run_number }}
 
       - name: Prepare APK names & latest.json update manifest
@@ -83,7 +83,7 @@ jobs:
           import datetime, hashlib, json, os
           run = int(os.environ["RUN_NUM"])
           repo = os.environ["REPO"]
-          tag = f"v1.0.{run}"
+          tag = f"v2.0.{run}"
           base = f"https://github.com/{repo}/releases/download/{tag}"
           files = {}
           for abi in ("arm64-v8a", "armeabi-v7a"):
@@ -95,9 +95,9 @@ jobs:
                   "size": len(data),
                   "sha256": hashlib.sha256(data).hexdigest(),
               }
-          notes = (os.environ.get("COMMIT_MSG") or "Aggiornamento Chronos").strip()
+          notes = (os.environ.get("COMMIT_MSG") or "Chronos v2.0").strip()
           manifest = {
-              "version": f"1.0.{run}",
+              "version": f"2.0.{run}",
               "build": run,
               "date": datetime.date.today().isoformat(),
               "notes": notes,
@@ -118,13 +118,15 @@ jobs:
       - name: Publish latest GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: Chronos v1.0.${{ github.run_number }}
+          tag_name: v2.0.${{ github.run_number }}
+          name: Chronos v2.0.${{ github.run_number }}
           make_latest: true
           body: |
-            Build Android automatica di **Chronos v1.0.${{ github.run_number }}** per **Galaxy S26 Ultra** e **Galaxy Tab S10 Ultra**.
-            - Aggiornamento automatico in-app attivo (firma stabile + verifica SHA-256 + installer Android integrato).
-            - Scarica **`Chronos-arm64-v8a.apk`** (o aggiorna direttamente dall'app in **Profilo → Aggiornamenti Chronos**).
+            Build Android ufficiale di **Chronos v2.0.${{ github.run_number }}** per **Galaxy S26 Ultra** e **Galaxy Tab S10 Ultra**.
+            - Nuovo design **Living Diorama × Bento Unificato** (12 artwork AMOLED + animazioni 60fps).
+            - **Widget Android Calendario Mensile** ridimensionabile con navigazione mesi e deep-link diretto.
+            - **In arretrato** intelligente (solo Task scadute, mai Eventi), **AC Milan** in Agenda, **Lavoro PT** con WhatsApp/Chiama e schede 2-way, **Notifiche Android** persistenti.
+            - Aggiorna direttamente dall'app in **Profilo → Aggiornamenti Chronos** oppure scarica **`Chronos-arm64-v8a.apk`**.
           files: |
             dist/Chronos-arm64-v8a.apk
             dist/Chronos-armeabi-v7a.apk

@@ -1,11 +1,9 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 
 import '../core/theme.dart';
 import '../models/chronos_models.dart';
 import '../services/chronos_store.dart';
-import '../widgets/anatomy_and_charts.dart';
+import '../widgets/diorama_sliver.dart';
 import '../widgets/glass_card.dart';
 
 class WorkScreen extends StatefulWidget {
@@ -16,591 +14,536 @@ class WorkScreen extends StatefulWidget {
   State<WorkScreen> createState() => _WorkScreenState();
 }
 
-class _WorkScreenState extends State<WorkScreen>
-    with SingleTickerProviderStateMixin {
-  int _selectedClientIdx = 0;
-  bool _showNewTask = false;
-  bool _showNewClient = false;
-  late final AnimationController _arcCtrl;
+class _WorkScreenState extends State<WorkScreen> {
+  String _statusFilter = 'all'; // all | todo | doing | done
 
-  final _clientCtrl = TextEditingController();
-  final _titleCtrl = TextEditingController();
-  final _noteCtrl = TextEditingController();
-  String _taskDateIso = ChronosStore.isoOf(DateTime.now());
-  String? _taskTime;
-
-  final _newClientNameCtrl = TextEditingController();
-  final _newClientBlockCtrl = TextEditingController();
-  final _newClientGoalCtrl = TextEditingController();
-  final _newClientNotesCtrl = TextEditingController();
-
-  @override
-  void initState() {
-    super.initState();
-    _arcCtrl = AnimationController(vsync: this, duration: const Duration(seconds: 12))
-      ..repeat();
+  PtClient? _findClient(ChronosStore s, String clientId) {
+    for (final c in s.activePtClients) {
+      if (c.id == clientId) return c;
+    }
+    return null;
   }
 
-  @override
-  void dispose() {
-    _arcCtrl.dispose();
-    _clientCtrl.dispose();
-    _titleCtrl.dispose();
-    _noteCtrl.dispose();
-    _newClientNameCtrl.dispose();
-    _newClientBlockCtrl.dispose();
-    _newClientGoalCtrl.dispose();
-    _newClientNotesCtrl.dispose();
-    super.dispose();
+  String _statusLabel(String st) {
+    switch (st) {
+      case 'doing':
+        return 'In lavorazione';
+      case 'done':
+        return 'Consegnata';
+      default:
+        return 'Da iniziare';
+    }
   }
 
-  void _addClient() {
-    final name = _newClientNameCtrl.text.trim();
-    if (name.isEmpty) return;
-    final idx = widget.store.ptClients.length + 1;
-    widget.store.ptClients.add(
-      PtClient(
-        id: 'pt_${DateTime.now().millisecondsSinceEpoch}',
-        name: name,
-        code: 'MK-${idx.toString().padLeft(2, '0')}',
-        time: '--:--',
-        block: _newClientBlockCtrl.text.trim().isEmpty
-            ? 'Programma Personalizzato'
-            : _newClientBlockCtrl.text.trim(),
-        nextGoal: _newClientGoalCtrl.text.trim().isEmpty
-            ? 'Obiettivo da definire'
-            : _newClientGoalCtrl.text.trim(),
-        targetKg: 60,
-        readiness: 85,
-        volumeDelta: '+0.0%',
-        notes: _newClientNotesCtrl.text.trim(),
-        trend: [50, 55, 58, 60, 62, 65],
-      ),
-    );
-    _selectedClientIdx = widget.store.ptClients.length - 1;
-    _newClientNameCtrl.clear();
-    _newClientBlockCtrl.clear();
-    _newClientGoalCtrl.clear();
-    _newClientNotesCtrl.clear();
-    setState(() => _showNewClient = false);
-    widget.store.persist();
-  }
-
-  void _addTask() {
-    final title = _titleCtrl.text.trim();
-    if (title.isEmpty) return;
-    final client = _clientCtrl.text.trim().isNotEmpty
-        ? _clientCtrl.text.trim()
-        : (widget.store.ptClients.isNotEmpty
-            ? widget.store.ptClients[_selectedClientIdx].name
-            : 'Cliente PT');
-    final note = _noteCtrl.text.trim();
-
-    final task = PtTask(
-      id: 'ptk_${DateTime.now().millisecondsSinceEpoch}',
-      client: client,
-      title: title,
-      note: note,
-      dateIso: _taskDateIso,
-      time: _taskTime,
-      status: 'todo',
-    );
-    widget.store.ptTasks.insert(0, task);
-    widget.store.addEvent(
-      ChronosEvent(
-        id: 'ev_${task.id}',
-        title: 'PT · $title',
-        subtitle: 'Cliente: $client',
-        dateIso: _taskDateIso,
-        time: _taskTime,
-        notes: note.isNotEmpty ? note : 'Scheda cliente $client.',
-        sourceModule: 'work',
-        colorHex: 0xFF22D3EE,
-        xp: 70,
-        stat: 'DIS',
-      ),
-    );
-    _titleCtrl.clear();
-    _noteCtrl.clear();
-    _clientCtrl.clear();
-    setState(() {
-      _taskTime = null;
-      _showNewTask = false;
-    });
+  Color _statusColor(String st) {
+    switch (st) {
+      case 'doing':
+        return ChronosColors.gold;
+      case 'done':
+        return ChronosColors.teal;
+      default:
+        return ChronosColors.rose;
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final store = widget.store;
-    final clients = store.ptClients;
-    final activeClient = clients.isEmpty
-        ? null
-        : clients[_selectedClientIdx.clamp(0, clients.length - 1)];
+    final s = widget.store;
+    final clients = s.activePtClients;
+    final allBriefs = s.activePtBriefs;
+    final pendingCount = allBriefs.where((b) => b.status != 'done').length;
+    final filtered = _statusFilter == 'all'
+        ? allBriefs
+        : allBriefs.where((b) => b.status == _statusFilter).toList();
+    final progress = allBriefs.isEmpty
+        ? 0.0
+        : allBriefs.where((b) => b.status == 'done').length / allBriefs.length;
+    final isTablet = MediaQuery.sizeOf(context).width >= 840;
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(18, 16, 18, 110),
-      children: [
-        ChronosSectionHeader(
-          kicker: 'J.A.R.V.I.S. · STARK PT HUD',
-          title: 'Console Personal Trainer',
-          subtitle: 'Telemetria clienti, schede in corso e note sempre visibili',
-          accent: ChronosColors.cyan,
-          trailing: Wrap(
-            spacing: 6,
-            children: [
-              OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: ChronosColors.cyan,
-                  side: BorderSide(color: ChronosColors.cyan.withValues(alpha: 0.5)),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+    return CustomScrollView(
+      physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+      slivers: [
+        DioramaSliverAppBar(
+          section: 'work',
+          title: 'Lavoro PT',
+          subtitle: '${clients.length} clienti · $pendingCount schede da preparare',
+          unifiedTheme: s.unifiedTheme,
+          progress: progress,
+          particlesEnabled: s.subWidgets['livingParticles'] != false,
+          hotspotLabel: pendingCount == 0 ? 'Console libera' : '$pendingCount in coda',
+          bottomChips: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                ChronosPill(
+                  label: '+ Nuova Scheda',
+                  icon: Icons.assignment_add,
+                  color: ChronosColors.teal,
+                  filled: true,
+                  onTap: () => _showAddBriefDialog(context, s),
                 ),
-                onPressed: () => setState(() {
-                  _showNewClient = !_showNewClient;
-                  if (_showNewClient) _showNewTask = false;
-                }),
-                icon: const Icon(Icons.person_add_alt_1_rounded, size: 16),
-                label: const Text('Cliente'),
+                const SizedBox(width: 8),
+                ChronosPill(
+                  label: '+ Nuovo Cliente',
+                  icon: Icons.person_add_alt_1_rounded,
+                  color: ChronosColors.primaryLight,
+                  onTap: () => _showAddClientDialog(context, s),
+                ),
+              ],
+            ),
+          ),
+        ),
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(isTablet ? 24 : 16, 8, isTablet ? 24 : 16, 108),
+          sliver: SliverList(
+            delegate: SliverChildListDelegate([
+              // 1. RUBRICA CLIENTI PT (contatti rapidi WhatsApp + Telefono)
+              SectionHeader(
+                title: 'Clienti & Contatti',
+                subtitle: 'WhatsApp e chiamata immediati · conservati indipendentemente dalle schede',
+                trailing: TextButton.icon(
+                  onPressed: () => _showAddClientDialog(context, s),
+                  icon: const Icon(Icons.add_rounded, size: 17),
+                  label: const Text('Cliente'),
+                ),
               ),
-              FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: ChronosColors.cyan,
-                  foregroundColor: Colors.black,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              const SizedBox(height: 10),
+              if (clients.isEmpty)
+                EmptyStateCard(
+                  icon: Icons.people_outline_rounded,
+                  title: 'Nessun cliente salvato',
+                  subtitle: 'Salva nome, numero di telefono/WhatsApp e note così li hai sempre a portata di mano.',
+                  accent: ChronosColors.teal,
+                  actionLabel: 'Aggiungi cliente',
+                  onAction: () => _showAddClientDialog(context, s),
+                )
+              else
+                SizedBox(
+                  height: 146,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: clients.length,
+                    separatorBuilder: (_, __) => const SizedBox(width: 12),
+                    itemBuilder: (_, idx) => _clientCard(context, s, clients[idx]),
+                  ),
                 ),
-                onPressed: () => setState(() {
-                  _showNewTask = !_showNewTask;
-                  if (_showNewTask) _showNewClient = false;
-                }),
-                icon: Icon(_showNewTask ? Icons.close_rounded : Icons.add_rounded, size: 17),
-                label: Text(_showNewTask ? 'Chiudi' : 'Scheda'),
+
+              const SizedBox(height: 20),
+
+              // 2. SCHEDE DA PREPARARE (collegate 2-way all'Agenda come Task)
+              SectionHeader(
+                title: 'Schede da Preparare',
+                subtitle: 'Ogni scadenza finisce automaticamente in Agenda e "In arretrato" se supera la data',
+              ),
+              const SizedBox(height: 10),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (final f in const [
+                      ('all', 'Tutte'),
+                      ('todo', 'Da iniziare'),
+                      ('doing', 'In lavorazione'),
+                      ('done', 'Consegnate'),
+                    ]) ...[
+                      ChronosPill(
+                        label: f.$2,
+                        color: ChronosColors.teal,
+                        filled: _statusFilter == f.$1,
+                        onTap: () => setState(() => _statusFilter = f.$1),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              if (filtered.isEmpty)
+                EmptyStateCard(
+                  icon: Icons.assignment_outlined,
+                  title: 'Nessuna scheda in questa vista',
+                  subtitle: 'Aggiungi gli appunti di una scheda (giorni, split, durata e note) per ricordarti quando prepararla.',
+                  accent: ChronosColors.teal,
+                  actionLabel: 'Nuova scheda',
+                  onAction: () => _showAddBriefDialog(context, s),
+                )
+              else
+                for (final b in filtered)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: _briefCard(context, s, b),
+                  ),
+            ]),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _clientCard(BuildContext context, ChronosStore s, PtClient c) {
+    return SizedBox(
+      width: 245,
+      child: BentoCard(
+        padding: const EdgeInsets.all(14),
+        accent: ChronosColors.teal,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                CircleAvatar(
+                  radius: 15,
+                  backgroundColor: ChronosColors.teal.withValues(alpha: 0.2),
+                  child: Text(
+                    c.name.isEmpty ? '?' : c.name[0].toUpperCase(),
+                    style: ChronosText.sans(13, weight: FontWeight.w700, color: ChronosColors.teal),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    c.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: ChronosText.sans(14.5, weight: FontWeight.w700),
+                  ),
+                ),
+                InkWell(
+                  onTap: () => s.deletePtClient(c.id),
+                  child: const Icon(Icons.close_rounded, size: 16, color: ChronosColors.textMuted),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              c.phone.isNotEmpty
+                  ? c.phone
+                  : (c.instagram.isNotEmpty ? c.instagram : 'Nessun contatto'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: ChronosText.mono(11.5, color: ChronosColors.textSecondary),
+            ),
+            if (c.notes.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 3),
+                child: Text(
+                  c.notes,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: ChronosText.sans(11.5, color: ChronosColors.textMuted),
+                ),
+              ),
+            const Spacer(),
+            Row(
+              children: [
+                if (c.phone.isNotEmpty) ...[
+                  Expanded(
+                    child: ChronosPill(
+                      label: 'WhatsApp',
+                      icon: Icons.chat_rounded,
+                      color: ChronosColors.teal,
+                      onTap: () => s.nativeBridge.openWhatsApp(c.phone),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: ChronosPill(
+                      label: 'Chiama',
+                      icon: Icons.call_rounded,
+                      color: ChronosColors.primaryLight,
+                      onTap: () => s.nativeBridge.dialPhone(c.phone),
+                    ),
+                  ),
+                ] else
+                  ChronosPill(
+                    label: '+ Scheda',
+                    icon: Icons.add_rounded,
+                    color: ChronosColors.teal,
+                    onTap: () => _showAddBriefDialog(context, s, preselectedClientId: c.id),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _briefCard(BuildContext context, ChronosStore s, PtBrief b) {
+    final client = _findClient(s, b.clientId);
+    final stColor = _statusColor(b.status);
+    return BentoCard(
+      accent: stColor,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      client != null ? '${client.name} · ${b.title}' : b.title,
+                      style: ChronosText.serif(17),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      'Consegna: ${b.dueDateIso}${b.dueTime != null ? ' · ${b.dueTime}' : ''}',
+                      style: ChronosText.mono(12, color: stColor),
+                    ),
+                  ],
+                ),
+              ),
+              ChronosPill(
+                label: _statusLabel(b.status),
+                color: stColor,
+                filled: b.status == 'done',
+                onTap: () => s.cyclePtBriefStatus(b.id),
+              ),
+              IconButton(
+                icon: const Icon(Icons.delete_outline_rounded, size: 18, color: ChronosColors.textMuted),
+                onPressed: () => s.deletePtBrief(b.id),
               ),
             ],
           ),
-        ),
-        const SizedBox(height: 14),
-
-        if (_showNewClient) ...[
-          StarkHoloCard(
-            accent: ChronosColors.cyan,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'NUOVO CLIENTE PT',
-                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: ChronosColors.cyan, letterSpacing: 1.1),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _newClientNameCtrl,
-                  decoration: const InputDecoration(hintText: 'Nome cliente (es. Marco R.)'),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _newClientBlockCtrl,
-                        decoration: const InputDecoration(hintText: 'Blocco / Mesociclo'),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: _newClientGoalCtrl,
-                        decoration: const InputDecoration(hintText: 'Obiettivo (es. Squat 90kg)'),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _newClientNotesCtrl,
-                  maxLines: 2,
-                  decoration: const InputDecoration(hintText: 'Note posturali / anamnesi iniziale...'),
-                ),
-                const SizedBox(height: 10),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton(
-                    style: FilledButton.styleFrom(backgroundColor: ChronosColors.cyan, foregroundColor: Colors.black),
-                    onPressed: _addClient,
-                    child: const Text('Aggiungi Cliente'),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-        ],
-
-        if (_showNewTask) ...[
-          StarkHoloCard(
-            accent: ChronosColors.star,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'NUOVA SCHEDA & NOTE CLIENTE (SYNC IN AGENDA)',
-                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: ChronosColors.star, letterSpacing: 1.1),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _clientCtrl,
-                        decoration: InputDecoration(
-                          hintText: activeClient != null ? 'Cliente (${activeClient.name})' : 'Nome cliente',
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      flex: 2,
-                      child: TextField(
-                        controller: _titleCtrl,
-                        decoration: const InputDecoration(hintText: 'Titolo scheda o compito...'),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _noteCtrl,
-                  maxLines: 3,
-                  decoration: const InputDecoration(
-                    hintText: 'Note tecniche (es. carichi, RIR, compensi posturali, esercizi da cambiare)...',
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    OutlinedButton.icon(
-                      onPressed: () async {
-                        final d = await showDatePicker(
-                          context: context,
-                          initialDate: DateTime.tryParse(_taskDateIso) ?? DateTime.now(),
-                          firstDate: DateTime(2024),
-                          lastDate: DateTime(2032),
-                        );
-                        if (d != null) setState(() => _taskDateIso = ChronosStore.isoOf(d));
-                      },
-                      icon: const Icon(Icons.calendar_today_rounded, size: 15),
-                      label: Text(_taskDateIso),
-                    ),
-                    const SizedBox(width: 8),
-                    OutlinedButton.icon(
-                      onPressed: () async {
-                        final t = await showTimePicker(context: context, initialTime: TimeOfDay.now());
-                        if (t != null) setState(() => _taskTime = '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}');
-                      },
-                      icon: const Icon(Icons.schedule_rounded, size: 15),
-                      label: Text(_taskTime ?? 'Ora (opz.)'),
-                    ),
-                    const Spacer(),
-                    FilledButton(
-                      style: FilledButton.styleFrom(backgroundColor: ChronosColors.cyan, foregroundColor: Colors.black),
-                      onPressed: _addTask,
-                      child: const Text('Salva Scheda'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-        ],
-
-        // Core Arc Reactor + Selettore Clienti
-        StarkHoloCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 7,
+            runSpacing: 7,
             children: [
-              Row(
-                children: [
-                  SizedBox(
-                    width: 58,
-                    height: 58,
-                    child: AnimatedBuilder(
-                      animation: _arcCtrl,
-                      builder: (_, __) => CustomPaint(
-                        painter: _ArcReactorPainter(_arcCtrl.value),
-                      ),
-                    ),
+              ChronosPill(label: '${b.daysPerWeek} gg/sett', icon: Icons.calendar_view_week_rounded, color: ChronosColors.primaryLight),
+              if (b.split.isNotEmpty)
+                ChronosPill(label: b.split, icon: Icons.view_column_rounded, color: ChronosColors.gold),
+              ChronosPill(label: '${b.durationMins} min', icon: Icons.timer_outlined, color: ChronosColors.teal),
+              if (client != null && client.phone.isNotEmpty)
+                ChronosPill(
+                  label: 'WhatsApp',
+                  icon: Icons.chat_rounded,
+                  color: ChronosColors.teal,
+                  onTap: () => s.nativeBridge.openWhatsApp(client.phone),
+                ),
+            ],
+          ),
+          if (b.notes.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(11),
+              decoration: BoxDecoration(
+                color: ChronosColors.surfaceHigh,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                b.notes,
+                style: ChronosText.sans(12.5, color: ChronosColors.textSecondary, height: 1.4),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showAddClientDialog(BuildContext context, ChronosStore s) async {
+    final nameCtrl = TextEditingController();
+    final phoneCtrl = TextEditingController();
+    final igCtrl = TextEditingController();
+    final notesCtrl = TextEditingController();
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Nuovo Cliente PT', style: ChronosText.serif(19)),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(controller: nameCtrl, autofocus: true, decoration: const InputDecoration(labelText: 'Nome e cognome')),
+              const SizedBox(height: 10),
+              TextField(controller: phoneCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Telefono / WhatsApp')),
+              const SizedBox(height: 10),
+              TextField(controller: igCtrl, decoration: const InputDecoration(labelText: 'Instagram o Email (opzionale)')),
+              const SizedBox(height: 10),
+              TextField(controller: notesCtrl, maxLines: 2, decoration: const InputDecoration(labelText: 'Note cliente (obiettivi, infortuni...)')),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annulla')),
+          FilledButton(
+            onPressed: () {
+              if (nameCtrl.text.trim().isEmpty) return;
+              s.addPtClient(
+                name: nameCtrl.text.trim(),
+                phone: phoneCtrl.text.trim(),
+                instagram: igCtrl.text.trim(),
+                notes: notesCtrl.text.trim(),
+              );
+              Navigator.pop(ctx);
+            },
+            child: const Text('Salva Cliente'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showAddBriefDialog(
+    BuildContext context,
+    ChronosStore s, {
+    String? preselectedClientId,
+  }) async {
+    final clients = s.activePtClients;
+    String? clientId = preselectedClientId ?? (clients.isNotEmpty ? clients.first.id : null);
+    final newClientNameCtrl = TextEditingController();
+    final newClientPhoneCtrl = TextEditingController();
+    final titleCtrl = TextEditingController();
+    final splitCtrl = TextEditingController();
+    final durationCtrl = TextEditingController(text: '60');
+    final notesCtrl = TextEditingController();
+    int daysPerWeek = 3;
+    String dueIso = s.todayIso;
+    String? dueTime;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: Text('Nuova Scheda da Preparare', style: ChronosText.serif(19)),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (clients.isNotEmpty)
+                  DropdownButtonFormField<String>(
+                    initialValue: clientId,
+                    decoration: const InputDecoration(labelText: 'Cliente'),
+                    items: clients
+                        .map((c) => DropdownMenuItem(value: c.id, child: Text(c.name)))
+                        .toList(),
+                    onChanged: (v) => setS(() => clientId = v),
+                  )
+                else ...[
+                  TextField(
+                    controller: newClientNameCtrl,
+                    decoration: const InputDecoration(labelText: 'Nome cliente'),
                   ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'STARK BIOMETRIC INTERFACE · ONLINE',
-                          style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: ChronosColors.cyan, letterSpacing: 1.2),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          '${clients.where((c) => c.done).length}/${clients.length} sessioni completate oggi · ${store.ptTasks.where((t) => t.status != 'done').length} schede aperte',
-                          style: const TextStyle(fontSize: 13, color: ChronosColors.textDim),
-                        ),
-                      ],
-                    ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: newClientPhoneCtrl,
+                    keyboardType: TextInputType.phone,
+                    decoration: const InputDecoration(labelText: 'Telefono / WhatsApp (opz.)'),
                   ),
                 ],
-              ),
-              const SizedBox(height: 14),
-              SizedBox(
-                height: 44,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  itemCount: clients.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 8),
-                  itemBuilder: (_, i) {
-                    final c = clients[i];
-                    final sel = i == _selectedClientIdx;
-                    return ChoiceChip(
-                      selected: sel,
-                      label: Text('${c.code} · ${c.name} (${c.time})'),
-                      selectedColor: ChronosColors.cyan.withValues(alpha: 0.25),
-                      side: BorderSide(color: sel ? ChronosColors.cyan : ChronosColors.stroke),
-                      onSelected: (_) => setState(() => _selectedClientIdx = i),
-                    );
-                  },
+                const SizedBox(height: 10),
+                TextField(
+                  controller: titleCtrl,
+                  decoration: const InputDecoration(labelText: 'Titolo scheda (es. Ipertrofia blocco 2)'),
                 ),
-              ),
-            ],
-          ),
-        ),
-
-        if (activeClient != null) ...[
-          const SizedBox(height: 14),
-          StarkHoloCard(
-            accent: ChronosColors.cyan,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
+                const SizedBox(height: 10),
                 Row(
                   children: [
                     Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '${activeClient.code} · ${activeClient.name}',
-                            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, letterSpacing: 0.2),
-                          ),
-                          Text(
-                            activeClient.block,
-                            style: const TextStyle(fontSize: 12.5, color: ChronosColors.cyan),
-                          ),
-                        ],
+                      child: DropdownButtonFormField<int>(
+                        initialValue: daysPerWeek,
+                        decoration: const InputDecoration(labelText: 'Giorni/sett'),
+                        items: [1, 2, 3, 4, 5, 6, 7]
+                            .map((d) => DropdownMenuItem(value: d, child: Text('$d gg')))
+                            .toList(),
+                        onChanged: (v) => setS(() => daysPerWeek = v ?? 3),
                       ),
                     ),
-                    ChronosPill(
-                      label: 'Readiness ${activeClient.readiness}%',
-                      color: ChronosColors.emerald,
-                      filled: true,
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: durationCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(labelText: 'Durata (min)'),
+                      ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    ChronosPill(label: 'Target: ${activeClient.nextGoal}', color: ChronosColors.star),
-                    const SizedBox(width: 8),
-                    ChronosPill(label: 'Volume ${activeClient.volumeDelta}', color: ChronosColors.cyan),
-                  ],
+                const SizedBox(height: 10),
+                TextField(
+                  controller: splitCtrl,
+                  decoration: const InputDecoration(labelText: 'Divisione (es. Upper/Lower, PPL)'),
                 ),
-                const SizedBox(height: 12),
-                const Text(
-                  'PROGRESSIONE CARICO (6 SETTIMANE)',
-                  style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: ChronosColors.textDim, letterSpacing: 1.0),
-                ),
-                const SizedBox(height: 6),
-                MiniSparkline(values: activeClient.trend, color: ChronosColors.cyan, height: 56),
-                const SizedBox(height: 12),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.34),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: ChronosColors.cyan.withValues(alpha: 0.22)),
-                  ),
-                  child: Text(
-                    activeClient.notes,
-                    style: const TextStyle(fontSize: 12.5, color: ChronosColors.textDim, height: 1.4),
-                  ),
-                ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
                 Row(
                   children: [
                     Expanded(
                       child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: ChronosColors.star,
-                          side: BorderSide(color: ChronosColors.star.withValues(alpha: 0.5)),
-                        ),
-                        onPressed: () {
-                          activeClient.targetKg += 2.5;
-                          activeClient.nextGoal = 'Target ${activeClient.targetKg.toStringAsFixed(1)} kg';
-                          store.persist();
+                        onPressed: () async {
+                          final p = await showDatePicker(
+                            context: ctx,
+                            initialDate: DateTime.now().add(const Duration(days: 2)),
+                            firstDate: DateTime(2024),
+                            lastDate: DateTime(2035),
+                          );
+                          if (p != null) setS(() => dueIso = ChronosStore.isoOf(p));
                         },
-                        icon: const Icon(Icons.trending_up_rounded, size: 17),
-                        label: const Text('+2.5 kg Target'),
+                        icon: const Icon(Icons.calendar_today_rounded, size: 15),
+                        label: Text(dueIso, style: ChronosText.mono(12)),
                       ),
                     ),
-                    const SizedBox(width: 10),
+                    const SizedBox(width: 8),
                     Expanded(
-                      child: FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: activeClient.done ? ChronosColors.surfaceHi : ChronosColors.cyan,
-                          foregroundColor: activeClient.done ? ChronosColors.text : Colors.black,
-                        ),
-                        onPressed: () {
-                          activeClient.done = !activeClient.done;
-                          if (activeClient.done) store.awardXp(60, 'DIS');
-                          store.persist();
+                      child: OutlinedButton.icon(
+                        onPressed: () async {
+                          final t = await showTimePicker(context: ctx, initialTime: const TimeOfDay(hour: 18, minute: 0));
+                          if (t != null) {
+                            setS(() => dueTime = '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}');
+                          }
                         },
-                        icon: Icon(activeClient.done ? Icons.check_circle_rounded : Icons.play_arrow_rounded, size: 18),
-                        label: Text(activeClient.done ? 'Completata' : 'Segna Fatta'),
+                        icon: const Icon(Icons.schedule_rounded, size: 15),
+                        label: Text(dueTime ?? 'Ora opz.', style: ChronosText.mono(12)),
                       ),
                     ),
                   ],
                 ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: notesCtrl,
+                  maxLines: 3,
+                  decoration: const InputDecoration(labelText: 'Note dettagliate per la scheda'),
+                ),
               ],
             ),
           ),
-        ],
-
-        const SizedBox(height: 16),
-        const Text(
-          'SCHEDE DA FARE & NOTE SEMPRE VISIBILI',
-          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: ChronosColors.cyan, letterSpacing: 1.2),
-        ),
-        const SizedBox(height: 10),
-        ...store.ptTasks.map((t) {
-          final statusColor = t.status == 'done'
-              ? ChronosColors.emerald
-              : (t.status == 'doing' ? ChronosColors.star : ChronosColors.cyan);
-          final statusLabel = t.status == 'done'
-              ? 'Fatta'
-              : (t.status == 'doing' ? 'In corso' : 'Da fare');
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: StarkHoloCard(
-              accent: statusColor,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              t.title,
-                              style: TextStyle(
-                                fontWeight: FontWeight.w800,
-                                fontSize: 15,
-                                decoration: t.status == 'done' ? TextDecoration.lineThrough : null,
-                              ),
-                            ),
-                            Text(
-                              '${t.client} · ${t.dateIso}${t.time != null ? ' ${t.time}' : ''}',
-                              style: const TextStyle(fontSize: 12, color: ChronosColors.textDim),
-                            ),
-                          ],
-                        ),
-                      ),
-                      ActionChip(
-                        label: Text(statusLabel),
-                        side: BorderSide(color: statusColor.withValues(alpha: 0.6)),
-                        onPressed: () {
-                          t.status = t.status == 'todo'
-                              ? 'doing'
-                              : (t.status == 'doing' ? 'done' : 'todo');
-                          store.persist();
-                        },
-                      ),
-                      IconButton(
-                        onPressed: () {
-                          store.ptTasks.removeWhere((x) => x.id == t.id);
-                          store.persist();
-                        },
-                        icon: const Icon(Icons.delete_outline_rounded, size: 18, color: ChronosColors.textFaint),
-                      ),
-                    ],
-                  ),
-                  if (t.note.isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.34),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        t.note,
-                        style: const TextStyle(fontSize: 12.5, color: ChronosColors.textDim, height: 1.4),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annulla')),
+            FilledButton(
+              onPressed: () {
+                final title = titleCtrl.text.trim();
+                if (title.isEmpty) return;
+                String? targetClientId = clientId;
+                if (targetClientId == null) {
+                  final cname = newClientNameCtrl.text.trim();
+                  if (cname.isEmpty) return;
+                  final created = s.addPtClient(
+                    name: cname,
+                    phone: newClientPhoneCtrl.text.trim(),
+                  );
+                  targetClientId = created.id;
+                }
+                s.addPtBrief(
+                  clientId: targetClientId,
+                  title: title,
+                  dueDateIso: dueIso,
+                  dueTime: dueTime,
+                  daysPerWeek: daysPerWeek,
+                  split: splitCtrl.text.trim(),
+                  durationMins: int.tryParse(durationCtrl.text) ?? 60,
+                  notes: notesCtrl.text.trim(),
+                );
+                Navigator.pop(ctx);
+              },
+              child: const Text('Salva & Agenda'),
             ),
-          );
-        }),
-      ],
+          ],
+        ),
+      ),
     );
   }
-}
-
-class _ArcReactorPainter extends CustomPainter {
-  const _ArcReactorPainter(this.t);
-  final double t;
-
-  @override
-  void paint(Canvas canvas, Size s) {
-    final c = Offset(s.width / 2, s.height / 2);
-    final r = s.shortestSide * 0.45;
-    canvas.drawCircle(
-      c,
-      r * 1.15,
-      Paint()
-        ..shader = RadialGradient(
-          colors: [ChronosColors.cyan.withValues(alpha: 0.40), Colors.transparent],
-        ).createShader(Rect.fromCircle(center: c, radius: r * 1.15)),
-    );
-    canvas.save();
-    canvas.translate(c.dx, c.dy);
-    canvas.rotate(t * math.pi * 2);
-    for (var i = 0; i < 6; i++) {
-      final a = i * math.pi / 3;
-      canvas.drawArc(
-        Rect.fromCircle(center: Offset.zero, radius: r),
-        a,
-        0.55,
-        false,
-        Paint()
-          ..color = ChronosColors.cyan
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 3.2,
-      );
-    }
-    canvas.restore();
-    canvas.drawCircle(c, r * 0.46, Paint()..color = const Color(0xFFE0F7FA));
-    canvas.drawCircle(
-      c,
-      r * 0.64,
-      Paint()
-        ..color = ChronosColors.cyan.withValues(alpha: 0.65)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.4,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_ArcReactorPainter old) => old.t != t;
 }

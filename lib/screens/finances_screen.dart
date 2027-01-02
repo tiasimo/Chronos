@@ -3,601 +3,513 @@ import 'package:flutter/material.dart';
 import '../core/theme.dart';
 import '../models/chronos_models.dart';
 import '../services/chronos_store.dart';
+import '../widgets/diorama_sliver.dart';
 import '../widgets/glass_card.dart';
 
-const _categories = [
-  'Cibo & Spesa',
-  'Palestra & Integratori',
-  'Svago & Nerd',
-  'Trasporti',
-  'Università',
-  'Entrata PT',
-  'Rimborso',
-  'Altro',
-];
-
-class FinancesScreen extends StatefulWidget {
+class FinancesScreen extends StatelessWidget {
   const FinancesScreen({super.key, required this.store});
   final ChronosStore store;
 
   @override
-  State<FinancesScreen> createState() => _FinancesScreenState();
-}
+  Widget build(BuildContext context) {
+    final s = store;
+    final txs = s.activeTransactions;
+    final advs = s.activeAdvances;
+    final jarPct = (s.savingsJar / (s.savingsGoal <= 0 ? 1000 : s.savingsGoal)).clamp(0.0, 1.0);
+    final isTablet = MediaQuery.sizeOf(context).width >= 840;
 
-class _FinancesScreenState extends State<FinancesScreen> {
-  // Form movimento (+/-)
-  bool _showTxForm = false;
-  bool _isExpense = true;
-  String _category = _categories.first;
-  String _txDateIso = ChronosStore.isoOf(DateTime.now());
-  final _txTitleCtrl = TextEditingController();
-  final _txAmountCtrl = TextEditingController();
+    return CustomScrollView(
+      physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+      slivers: [
+        DioramaSliverAppBar(
+          section: 'finances',
+          title: 'Finanze',
+          subtitle: 'Il Pianeta del Tesoro · Modulo separato dall’Agenda',
+          unifiedTheme: s.unifiedTheme,
+          progress: jarPct,
+          particlesEnabled: s.subWidgets['livingParticles'] != false,
+          hotspotLabel: 'Tocca il cielo: +€50',
+          onHotspotTap: () => s.addToSavingsJar(50),
+          bottomChips: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                ChronosPill(
+                  label: '+ Entrata / Spesa',
+                  icon: Icons.add_rounded,
+                  color: ChronosColors.gold,
+                  filled: true,
+                  onTap: () => _showAddTxDialog(context, s),
+                ),
+                const SizedBox(width: 8),
+                ChronosPill(
+                  label: '+ Anticipo per Altri',
+                  icon: Icons.group_add_rounded,
+                  color: ChronosColors.teal,
+                  onTap: () => _showAddAdvanceDialog(context, s),
+                ),
+              ],
+            ),
+          ),
+        ),
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(isTablet ? 24 : 16, 8, isTablet ? 24 : 16, 108),
+          sliver: SliverList(
+            delegate: SliverChildListDelegate([
+              // KPI Libero Oggi + Salvadanaio
+              Row(
+                children: [
+                  Expanded(
+                    child: BentoCard(
+                      accent: ChronosColors.gold,
+                      onTap: () => _showBudgetDialog(context, s),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Text('Libero Oggi', style: ChronosText.sans(12, color: ChronosColors.textMuted)),
+                              const Spacer(),
+                              const Icon(Icons.edit_outlined, size: 14, color: ChronosColors.gold),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Text('€ ${s.freeToSpendToday.toStringAsFixed(2)}',
+                              style: ChronosText.mono(22, color: ChronosColors.gold)),
+                          Text(
+                            'Budget € ${s.dailyAllowanceBase.toStringAsFixed(0)} · Spesi € ${s.spentToday.toStringAsFixed(2)}',
+                            style: ChronosText.sans(11.5, color: ChronosColors.textMuted),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: BentoCard(
+                      accent: ChronosColors.teal,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Da recuperare', style: ChronosText.sans(12, color: ChronosColors.textMuted)),
+                          const SizedBox(height: 6),
+                          Text('€ ${s.pendingAdvancesTotal.toStringAsFixed(2)}',
+                              style: ChronosText.mono(22, color: ChronosColors.teal)),
+                          Text('${advs.length} anticipi registrati',
+                              style: ChronosText.sans(11.5, color: ChronosColors.textMuted)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
 
-  // Form Anticipi per Altri (multi-partecipante con divisione equa!)
-  bool _showAdvForm = false;
-  bool _splitEqual = true;
-  final String _advDateIso = ChronosStore.isoOf(DateTime.now());
-  final _advPeopleCtrl = TextEditingController();
-  final _advReasonCtrl = TextEditingController();
-  final _advAmountCtrl = TextEditingController();
+              // Salvadanaio
+              BentoCard(
+                accent: ChronosColors.gold,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Text('Salvadanaio del Tesoro', style: ChronosText.serif(16)),
+                        const Spacer(),
+                        Text(
+                          '€ ${s.savingsJar.toStringAsFixed(0)} / € ${s.savingsGoal.toStringAsFixed(0)}',
+                          style: ChronosText.mono(13, color: ChronosColors.gold),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(999),
+                      child: LinearProgressIndicator(
+                        value: jarPct,
+                        minHeight: 8,
+                        backgroundColor: ChronosColors.surfaceHighest,
+                        valueColor: const AlwaysStoppedAnimation(ChronosColors.gold),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        ChronosPill(label: '+€10', color: ChronosColors.gold, onTap: () => s.addToSavingsJar(10)),
+                        const SizedBox(width: 8),
+                        ChronosPill(label: '+€50', color: ChronosColors.gold, filled: true, onTap: () => s.addToSavingsJar(50)),
+                        const SizedBox(width: 8),
+                        ChronosPill(label: '-€10', color: ChronosColors.textMuted, onTap: () => s.addToSavingsJar(-10)),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
 
-  @override
-  void dispose() {
-    _txTitleCtrl.dispose();
-    _txAmountCtrl.dispose();
-    _advPeopleCtrl.dispose();
-    _advReasonCtrl.dispose();
-    _advAmountCtrl.dispose();
-    super.dispose();
+              // Anticipi per Altri (multi-partecipante con divisione equa e Ricevuto ✓)
+              _buildAdvancesSection(context, s, advs),
+              const SizedBox(height: 16),
+
+              // Movimenti (+/-)
+              _buildTransactionsSection(context, s, txs),
+            ]),
+          ),
+        ),
+      ],
+    );
   }
 
-  void _addTransaction() {
-    final amount = double.tryParse(_txAmountCtrl.text.replaceAll(',', '.')) ?? 0;
-    if (amount <= 0) return;
-    final title = _txTitleCtrl.text.trim().isEmpty ? _category : _txTitleCtrl.text.trim();
-    widget.store.transactions.insert(
-      0,
-      FinanceTransaction(
-        id: 'tx_${DateTime.now().millisecondsSinceEpoch}',
-        title: title,
-        category: _category,
-        amount: _isExpense ? -amount : amount,
-        dateIso: _txDateIso,
+  Widget _buildAdvancesSection(
+    BuildContext context,
+    ChronosStore s,
+    List<SharedAdvance> advs,
+  ) {
+    return BentoCard(
+      accent: ChronosColors.teal,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SectionHeader(
+            title: 'Anticipi per Altri',
+            subtitle: 'Dividi in parti uguali tra più amici e spunta chi ti ha già ridato la quota',
+            trailing: IconButton.outlined(
+              onPressed: () => _showAddAdvanceDialog(context, s),
+              icon: const Icon(Icons.add_rounded, size: 18),
+            ),
+          ),
+          const SizedBox(height: 12),
+          if (advs.isEmpty)
+            EmptyStateCard(
+              icon: Icons.payments_outlined,
+              title: 'Nessun anticipo aperto',
+              subtitle: 'Quando anticipi una cena, un regalo o un biglietto per più persone, registralo qui.',
+              accent: ChronosColors.teal,
+              actionLabel: 'Registra anticipo',
+              onAction: () => _showAddAdvanceDialog(context, s),
+            )
+          else
+            for (final adv in advs)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Container(
+                  padding: const EdgeInsets.all(13),
+                  decoration: BoxDecoration(
+                    color: ChronosColors.surfaceHigh,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: ChronosColors.teal.withValues(alpha: 0.25)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(adv.reason, style: ChronosText.sans(14.5, weight: FontWeight.w700)),
+                          ),
+                          Text(
+                            'Tot € ${adv.total.toStringAsFixed(2)}',
+                            style: ChronosText.mono(12.5, color: ChronosColors.gold),
+                          ),
+                          IconButton(
+                            onPressed: () => s.deleteSharedAdvance(adv.id),
+                            icon: const Icon(Icons.delete_outline_rounded, size: 17, color: ChronosColors.textMuted),
+                          ),
+                        ],
+                      ),
+                      Text(
+                        '${adv.dateIso} · Rimangono € ${adv.remaining.toStringAsFixed(2)}',
+                        style: ChronosText.mono(11, color: ChronosColors.textMuted),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 7,
+                        runSpacing: 7,
+                        children: List.generate(adv.participants.length, (i) {
+                          final p = adv.participants[i];
+                          return ChronosPill(
+                            label: '${p.name} · €${p.share.toStringAsFixed(2)}',
+                            icon: p.paid ? Icons.check_circle_rounded : Icons.schedule_rounded,
+                            color: p.paid ? ChronosColors.teal : ChronosColors.rose,
+                            filled: p.paid,
+                            onTap: () => s.toggleAdvanceParticipantPaid(adv.id, i),
+                          );
+                        }),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+        ],
       ),
     );
-    // NOTA: Finanze resta strettamente isolato — NON inserisce nulla in Agenda!
-    _txTitleCtrl.clear();
-    _txAmountCtrl.clear();
-    setState(() => _showTxForm = false);
-    widget.store.persist();
   }
 
-  void _addAdvance() {
-    final total = double.tryParse(_advAmountCtrl.text.replaceAll(',', '.')) ?? 0;
-    final rawNames = _advPeopleCtrl.text
-        .split(RegExp(r'[,;\n]+'))
-        .map((s) => s.trim())
-        .where((s) => s.isNotEmpty)
-        .toList();
-    if (total <= 0 || rawNames.isEmpty) return;
-
-    final share = _splitEqual ? total / rawNames.length : total;
-    final totalAmount = _splitEqual ? total : total * rawNames.length;
-    final reason = _advReasonCtrl.text.trim().isEmpty ? 'Anticipo spesa' : _advReasonCtrl.text.trim();
-
-    widget.store.advances.insert(
-      0,
-      SharedAdvance(
-        id: 'adv_${DateTime.now().millisecondsSinceEpoch}',
-        reason: reason,
-        total: totalAmount,
-        dateIso: _advDateIso,
-        splitEqual: _splitEqual,
-        participants: rawNames
-            .map((name) => DebtParticipant(name: name, share: double.parse(share.toStringAsFixed(2))))
-            .toList(),
+  Widget _buildTransactionsSection(
+    BuildContext context,
+    ChronosStore s,
+    List<FinanceTransaction> txs,
+  ) {
+    return BentoCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SectionHeader(
+            title: 'Movimenti',
+            subtitle: 'Entrate (+) e spese (-)',
+            trailing: IconButton.outlined(
+              onPressed: () => _showAddTxDialog(context, s),
+              icon: const Icon(Icons.add_rounded, size: 18),
+            ),
+          ),
+          const SizedBox(height: 12),
+          if (txs.isEmpty)
+            EmptyStateCard(
+              icon: Icons.account_balance_wallet_outlined,
+              title: 'Nessun movimento',
+              subtitle: 'Aggiungi spese o entrate per monitorare il tuo bilancio giornaliero.',
+              accent: ChronosColors.gold,
+              actionLabel: 'Aggiungi movimento',
+              onAction: () => _showAddTxDialog(context, s),
+            )
+          else
+            for (final tx in txs)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: ChronosColors.surfaceHigh,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        tx.amount >= 0 ? Icons.arrow_downward_rounded : Icons.arrow_upward_rounded,
+                        size: 18,
+                        color: tx.amount >= 0 ? ChronosColors.teal : ChronosColors.rose,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(tx.title, style: ChronosText.sans(13.5, weight: FontWeight.w600)),
+                            Text('${tx.category} · ${tx.dateIso}', style: ChronosText.sans(11.5, color: ChronosColors.textMuted)),
+                          ],
+                        ),
+                      ),
+                      Text(
+                        '${tx.amount >= 0 ? '+' : '-'}€ ${tx.amount.abs().toStringAsFixed(2)}',
+                        style: ChronosText.mono(
+                          13.5,
+                          color: tx.amount >= 0 ? ChronosColors.teal : ChronosColors.rose,
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close_rounded, size: 16, color: ChronosColors.textMuted),
+                        onPressed: () => s.deleteFinanceTransaction(tx.id),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+        ],
       ),
     );
-
-    _advPeopleCtrl.clear();
-    _advReasonCtrl.clear();
-    _advAmountCtrl.clear();
-    setState(() => _showAdvForm = false);
-    widget.store.persist();
   }
 
-  void _markParticipantPaid(SharedAdvance adv, DebtParticipant p) {
-    if (p.paid) return;
-    p.paid = true;
-    widget.store.transactions.insert(
-      0,
-      FinanceTransaction(
-        id: 'rmb_${DateTime.now().millisecondsSinceEpoch}',
-        title: 'Rimborso ${p.name} · ${adv.reason}',
-        category: 'Rimborso',
-        amount: p.share,
-        dateIso: widget.store.todayIso,
-      ),
-    );
-    widget.store.persist();
-  }
-
-  Future<void> _editBudgetDialog(BuildContext context, ChronosStore store) async {
-    final bCtrl = TextEditingController(
-      text: store.dailyAllowanceBase > 0 ? store.dailyAllowanceBase.toStringAsFixed(0) : '',
-    );
-    final gCtrl = TextEditingController(
-      text: store.savingsGoal > 0 ? store.savingsGoal.toStringAsFixed(0) : '1000',
-    );
+  Future<void> _showBudgetDialog(BuildContext context, ChronosStore s) async {
+    final dailyCtrl = TextEditingController(text: s.dailyAllowanceBase.toStringAsFixed(0));
+    final goalCtrl = TextEditingController(text: s.savingsGoal.toStringAsFixed(0));
     await showDialog<void>(
       context: context,
-      builder: (_) => AlertDialog(
-        backgroundColor: ChronosColors.surface,
-        title: const Text('Budget & Salvadanaio'),
+      builder: (ctx) => AlertDialog(
+        title: Text('Budget & Obiettivo', style: ChronosText.serif(19)),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             TextField(
-              controller: bCtrl,
+              controller: dailyCtrl,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               decoration: const InputDecoration(labelText: 'Budget giornaliero (€)'),
             ),
             const SizedBox(height: 10),
             TextField(
-              controller: gCtrl,
+              controller: goalCtrl,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               decoration: const InputDecoration(labelText: 'Obiettivo salvadanaio (€)'),
             ),
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Annulla')),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annulla')),
           FilledButton(
             onPressed: () {
-              store.dailyAllowanceBase = double.tryParse(bCtrl.text.replaceAll(',', '.')) ?? store.dailyAllowanceBase;
-              store.savingsGoal = (double.tryParse(gCtrl.text.replaceAll(',', '.')) ?? store.savingsGoal).clamp(1, 9999999);
-              store.persist();
-              Navigator.pop(context);
+              s.dailyAllowanceBase = double.tryParse(dailyCtrl.text.replaceAll(',', '.')) ?? s.dailyAllowanceBase;
+              s.savingsGoal = double.tryParse(goalCtrl.text.replaceAll(',', '.')) ?? s.savingsGoal;
+              s.persist();
+              Navigator.pop(ctx);
             },
             child: const Text('Salva'),
           ),
         ],
       ),
     );
-    bCtrl.dispose();
-    gCtrl.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final store = widget.store;
-    final previewNames = _advPeopleCtrl.text
-        .split(RegExp(r'[,;\n]+'))
-        .map((s) => s.trim())
-        .where((s) => s.isNotEmpty)
-        .toList();
-    final previewAmt = double.tryParse(_advAmountCtrl.text.replaceAll(',', '.')) ?? 0;
+  Future<void> _showAddTxDialog(BuildContext context, ChronosStore s) async {
+    final titleCtrl = TextEditingController();
+    final amountCtrl = TextEditingController();
+    String category = 'Altro';
+    bool isIncome = false;
+    String dateIso = s.todayIso;
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(18, 16, 18, 110),
-      children: [
-        ChronosSectionHeader(
-          kicker: 'Il Pianeta del Tesoro · Modulo Isolato',
-          title: 'Finanze & Tesoro',
-          subtitle: 'Spese, entrate e anticipi di gruppo — separati dall’Agenda',
-          accent: ChronosColors.star,
-        ),
-        const SizedBox(height: 14),
-
-        // Hero KPI: Libero da spendere oggi + Anticipi da ricevere
-        Row(
-          children: [
-            Expanded(
-              child: ChronosGlass(
-                borderColor: ChronosColors.star.withValues(alpha: 0.45),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        const Expanded(
-                          child: Text('LIBERO OGGI', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: ChronosColors.star, letterSpacing: 1.0)),
-                        ),
-                        GestureDetector(
-                          onTap: () => _editBudgetDialog(context, store),
-                          child: const Icon(Icons.edit_outlined, size: 15, color: ChronosColors.star),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      '€${store.freeToSpendToday.toStringAsFixed(2)}',
-                      style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900),
-                    ),
-                    Text(
-                      store.dailyAllowanceBase > 0
-                          ? 'Budget €${store.dailyAllowanceBase.toStringAsFixed(0)} · Speso €${store.spentToday.toStringAsFixed(2)}'
-                          : 'Tocca la matita per impostare il budget',
-                      style: const TextStyle(fontSize: 11.5, color: ChronosColors.textDim),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: ChronosGlass(
-                borderColor: ChronosColors.cyan.withValues(alpha: 0.40),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('DA RICEVERE (ANTICIPI)', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: ChronosColors.cyan, letterSpacing: 1.0)),
-                    const SizedBox(height: 6),
-                    Text(
-                      '€${store.pendingAdvancesTotal.toStringAsFixed(2)}',
-                      style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900, color: ChronosColors.cyan),
-                    ),
-                    Text(
-                      '${store.advances.where((a) => a.remaining > 0).length} crediti aperti',
-                      style: const TextStyle(fontSize: 12, color: ChronosColors.textDim),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-
-        // Pulsanti azione principali
-        Row(
-          children: [
-            Expanded(
-              child: FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: ChronosColors.star,
-                  foregroundColor: Colors.black,
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                ),
-                onPressed: () => setState(() {
-                  _showTxForm = !_showTxForm;
-                  if (_showTxForm) _showAdvForm = false;
-                }),
-                icon: const Icon(Icons.swap_vert_rounded, size: 18),
-                label: const Text('Aggiungi / Togli €'),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: ChronosColors.cyan,
-                  side: BorderSide(color: ChronosColors.cyan.withValues(alpha: 0.50)),
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                ),
-                onPressed: () => setState(() {
-                  _showAdvForm = !_showAdvForm;
-                  if (_showAdvForm) _showTxForm = false;
-                }),
-                icon: const Icon(Icons.groups_rounded, size: 18),
-                label: const Text('+ Anticipo Altri'),
-              ),
-            ),
-          ],
-        ),
-
-        // Form Movimento (+/-)
-        if (_showTxForm) ...[
-          const SizedBox(height: 12),
-          ChronosGlass(
-            borderColor: ChronosColors.star.withValues(alpha: 0.50),
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: Text('Nuovo Movimento', style: ChronosText.serif(19)),
+          content: SingleChildScrollView(
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
               children: [
                 SegmentedButton<bool>(
                   segments: const [
-                    ButtonSegment(value: true, label: Text('− Uscita (Togli)')),
-                    ButtonSegment(value: false, label: Text('+ Entrata (Aggiungi)')),
+                    ButtonSegment(value: false, label: Text('Spesa (-)')),
+                    ButtonSegment(value: true, label: Text('Entrata (+)')),
                   ],
-                  selected: {_isExpense},
-                  onSelectionChanged: (s) => setState(() => _isExpense = s.first),
+                  selected: {isIncome},
+                  onSelectionChanged: (v) => setS(() => isIncome = v.first),
                 ),
                 const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      flex: 2,
-                      child: TextField(
-                        controller: _txTitleCtrl,
-                        decoration: const InputDecoration(hintText: 'Descrizione movimento...'),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: _txAmountCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        decoration: const InputDecoration(labelText: '€'),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        initialValue: _category,
-                        dropdownColor: ChronosColors.surface,
-                        decoration: const InputDecoration(labelText: 'Categoria'),
-                        items: _categories.map((c) => DropdownMenuItem(value: c, child: Text(c))).toList(),
-                        onChanged: (v) {
-                          if (v != null) setState(() => _category = v);
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    OutlinedButton.icon(
-                      onPressed: () async {
-                        final d = await showDatePicker(
-                          context: context,
-                          initialDate: DateTime.tryParse(_txDateIso) ?? DateTime.now(),
-                          firstDate: DateTime(2024),
-                          lastDate: DateTime(2032),
-                        );
-                        if (d != null) setState(() => _txDateIso = ChronosStore.isoOf(d));
-                      },
-                      icon: const Icon(Icons.calendar_today_rounded, size: 15),
-                      label: Text(_txDateIso.substring(5)),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton(
-                    style: FilledButton.styleFrom(backgroundColor: ChronosColors.star, foregroundColor: Colors.black),
-                    onPressed: _addTransaction,
-                    child: const Text('Registra Movimento'),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-
-        // Form Anticipo Multi-Partecipante
-        if (_showAdvForm) ...[
-          const SizedBox(height: 12),
-          ChronosGlass(
-            borderColor: ChronosColors.cyan.withValues(alpha: 0.50),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('NUOVO ANTICIPO PER ALTRI (ANCHE PIÙ PERSONE)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: ChronosColors.cyan, letterSpacing: 1.0)),
+                TextField(controller: titleCtrl, autofocus: true, decoration: const InputDecoration(labelText: 'Descrizione')),
                 const SizedBox(height: 10),
                 TextField(
-                  controller: _advPeopleCtrl,
-                  onChanged: (_) => setState(() {}),
-                  decoration: const InputDecoration(
-                    hintText: 'Partecipanti separati da virgola (es. Luca, Ale, Fede)',
-                  ),
+                  controller: amountCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(labelText: 'Importo (€)'),
                 ),
                 const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      flex: 2,
-                      child: TextField(
-                        controller: _advReasonCtrl,
-                        decoration: const InputDecoration(hintText: 'Motivo (es. Pizzeria, Cinema...)'),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: _advAmountCtrl,
-                        onChanged: (_) => setState(() {}),
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        decoration: InputDecoration(labelText: _splitEqual ? 'Totale €' : '€ cad.'),
-                      ),
-                    ),
-                  ],
+                DropdownButtonFormField<String>(
+                  initialValue: category,
+                  decoration: const InputDecoration(labelText: 'Categoria'),
+                  items: const ['Cibo', 'Palestra', 'Lavoro PT', 'Svago', 'Trasporti', 'Altro']
+                      .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                      .toList(),
+                  onChanged: (v) => setS(() => category = v ?? 'Altro'),
                 ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Dividi in parti uguali (Totale ÷ N)', style: TextStyle(fontSize: 13.5)),
-                  subtitle: previewNames.isNotEmpty && previewAmt > 0
-                      ? Text(
-                          '${previewNames.length} persone → €${(_splitEqual ? previewAmt / previewNames.length : previewAmt).toStringAsFixed(2)} a testa',
-                          style: const TextStyle(color: ChronosColors.cyan, fontSize: 12),
-                        )
-                      : null,
-                  value: _splitEqual,
-                  onChanged: (v) => setState(() => _splitEqual = v),
-                ),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton(
-                    style: FilledButton.styleFrom(backgroundColor: ChronosColors.cyan, foregroundColor: Colors.black),
-                    onPressed: _addAdvance,
-                    child: const Text('Salva Anticipo'),
-                  ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final p = await showDatePicker(
+                      context: ctx,
+                      initialDate: DateTime.now(),
+                      firstDate: DateTime(2024),
+                      lastDate: DateTime(2035),
+                    );
+                    if (p != null) setS(() => dateIso = ChronosStore.isoOf(p));
+                  },
+                  icon: const Icon(Icons.calendar_today_rounded, size: 15),
+                  label: Text(dateIso, style: ChronosText.mono(12)),
                 ),
               ],
             ),
           ),
-        ],
-
-        const SizedBox(height: 16),
-        // Salvadanaio
-        ChronosGlass(
-          borderColor: ChronosColors.star.withValues(alpha: 0.32),
-          child: Row(
-            children: [
-              const Icon(Icons.savings_rounded, color: ChronosColors.star, size: 30),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        const Text('Salvadanaio Tesoro', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
-                        const Spacer(),
-                        Text(
-                          '€${store.savingsJar.toStringAsFixed(0)} / €${store.savingsGoal.toStringAsFixed(0)}',
-                          style: const TextStyle(color: ChronosColors.star, fontWeight: FontWeight.w800),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(99),
-                      child: LinearProgressIndicator(
-                        minHeight: 8,
-                        value: (store.savingsJar / store.savingsGoal).clamp(0.0, 1.0),
-                        backgroundColor: Colors.white12,
-                        valueColor: const AlwaysStoppedAnimation(ChronosColors.star),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 10),
-              FilledButton(
-                style: FilledButton.styleFrom(backgroundColor: ChronosColors.star, foregroundColor: Colors.black),
-                onPressed: () {
-                  store.savingsJar += 50;
-                  store.persist();
-                },
-                child: const Text('+€50'),
-              ),
-            ],
-          ),
-        ),
-
-        const SizedBox(height: 16),
-        const Text('ANTICIPI PER ALTRI', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: ChronosColors.cyan, letterSpacing: 1.2)),
-        const SizedBox(height: 10),
-        ...store.advances.map((adv) => Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: ChronosGlass(
-                borderColor: (adv.remaining > 0 ? ChronosColors.cyan : ChronosColors.emerald).withValues(alpha: 0.35),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(adv.reason, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
-                              Text(
-                                '${adv.dateIso} · Totale €${adv.total.toStringAsFixed(2)}${adv.splitEqual ? ' (diviso equamente)' : ''}',
-                                style: const TextStyle(fontSize: 12, color: ChronosColors.textDim),
-                              ),
-                            ],
-                          ),
-                        ),
-                        ChronosPill(
-                          label: adv.remaining > 0
-                              ? 'Restano €${adv.remaining.toStringAsFixed(2)}'
-                              : 'Saldato ✓',
-                          color: adv.remaining > 0 ? ChronosColors.cyan : ChronosColors.emerald,
-                          filled: true,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    ...adv.participants.map((p) => Padding(
-                          padding: const EdgeInsets.only(bottom: 6),
-                          child: Row(
-                            children: [
-                              Icon(
-                                p.paid ? Icons.check_circle_rounded : Icons.person_outline_rounded,
-                                size: 18,
-                                color: p.paid ? ChronosColors.emerald : ChronosColors.textDim,
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  p.name,
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    decoration: p.paid ? TextDecoration.lineThrough : null,
-                                  ),
-                                ),
-                              ),
-                              Text(
-                                '€${p.share.toStringAsFixed(2)}',
-                                style: const TextStyle(fontWeight: FontWeight.w700),
-                              ),
-                              const SizedBox(width: 10),
-                              if (!p.paid)
-                                FilledButton.tonal(
-                                  onPressed: () => _markParticipantPaid(adv, p),
-                                  child: const Text('Ricevuto ✓'),
-                                )
-                              else
-                                const Text('Ottenuto', style: TextStyle(fontSize: 12, color: ChronosColors.emerald, fontWeight: FontWeight.w700)),
-                            ],
-                          ),
-                        )),
-                  ],
-                ),
-              ),
-            )),
-
-        const SizedBox(height: 12),
-        const Text('ULTIMI MOVIMENTI', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: ChronosColors.star, letterSpacing: 1.2)),
-        const SizedBox(height: 10),
-        ...store.transactions.map((tx) {
-          final pos = tx.amount >= 0;
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: ChronosGlass(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              child: Row(
-                children: [
-                  Icon(
-                    pos ? Icons.arrow_downward_rounded : Icons.arrow_upward_rounded,
-                    color: pos ? ChronosColors.emerald : ChronosColors.rose,
-                    size: 20,
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annulla')),
+            FilledButton(
+              onPressed: () {
+                final rawAmt = double.tryParse(amountCtrl.text.replaceAll(',', '.')) ?? 0;
+                if (rawAmt <= 0 || titleCtrl.text.trim().isEmpty) return;
+                s.addFinanceTransaction(
+                  FinanceTransaction(
+                    id: 'tx_${DateTime.now().millisecondsSinceEpoch}',
+                    title: titleCtrl.text.trim(),
+                    category: category,
+                    amount: isIncome ? rawAmt : -rawAmt,
+                    dateIso: dateIso,
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(tx.title, style: const TextStyle(fontWeight: FontWeight.w700)),
-                        Text('${tx.category} · ${tx.dateIso}', style: const TextStyle(fontSize: 11.5, color: ChronosColors.textDim)),
-                      ],
-                    ),
-                  ),
-                  Text(
-                    '${pos ? '+' : '-'}€${tx.amount.abs().toStringAsFixed(2)}',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      color: pos ? ChronosColors.emerald : ChronosColors.rose,
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: () {
-                      store.transactions.removeWhere((t) => t.id == tx.id);
-                      store.persist();
-                    },
-                    icon: const Icon(Icons.delete_outline_rounded, size: 18, color: ChronosColors.textFaint),
-                  ),
-                ],
-              ),
+                );
+                Navigator.pop(ctx);
+              },
+              child: const Text('Salva'),
             ),
-          );
-        }),
-      ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showAddAdvanceDialog(BuildContext context, ChronosStore s) async {
+    final reasonCtrl = TextEditingController();
+    final totalCtrl = TextEditingController();
+    final namesCtrl = TextEditingController();
+    bool includeSelf = true;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: Text('Nuovo Anticipo Condiviso', style: ChronosText.serif(19)),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(controller: reasonCtrl, autofocus: true, decoration: const InputDecoration(labelText: 'Motivo (es. Cena, Biglietti)')),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: totalCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(labelText: 'Importo totale anticipato (€)'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: namesCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Chi te li deve (separati da virgola)',
+                    hintText: 'es. Marco, Luca, Giulia',
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: includeSelf,
+                  onChanged: (v) => setS(() => includeSelf = v),
+                  title: const Text('Dividi includendo anche la mia quota', style: TextStyle(fontSize: 12.5)),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annulla')),
+            FilledButton(
+              onPressed: () {
+                final total = double.tryParse(totalCtrl.text.replaceAll(',', '.')) ?? 0;
+                final names = namesCtrl.text
+                    .split(',')
+                    .map((n) => n.trim())
+                    .where((n) => n.isNotEmpty)
+                    .toList();
+                if (total <= 0 || names.isEmpty || reasonCtrl.text.trim().isEmpty) return;
+                final divisor = includeSelf ? names.length + 1 : names.length;
+                final share = total / divisor;
+                s.addSharedAdvance(
+                  SharedAdvance(
+                    id: 'adv_${DateTime.now().millisecondsSinceEpoch}',
+                    reason: reasonCtrl.text.trim(),
+                    total: total,
+                    dateIso: s.todayIso,
+                    splitEqual: true,
+                    participants: names.map((n) => DebtParticipant(name: n, share: share)).toList(),
+                  ),
+                );
+                Navigator.pop(ctx);
+              },
+              child: const Text('Salva Anticipo'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
